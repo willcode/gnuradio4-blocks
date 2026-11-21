@@ -8,7 +8,6 @@
 #include <vector>
 
 #include <gnuradio-4.0/digital/AccessCodeCorrelator.hpp>
-#include <gnuradio-4.0/digital/BitPacking.hpp>
 #include <gnuradio-4.0/digital/ConstellationBlocks.hpp>
 #include <gnuradio-4.0/digital/CpmModulate.hpp>
 #include <gnuradio-4.0/digital/CrcBlocks.hpp>
@@ -159,13 +158,6 @@ const boost::ut::suite<"digital settings at the initialization"> digitalInitTest
     };
 
     "the bit and symbol blocks"_test = [] {
-        const std::vector<OffDefault> packing{{"k", gr::Size_t{4U}}, {"bit_order", std::string("lsb_first")}, {"flush_partial", false}};
-        expect(gr::testing::initFailures<PackBits>(packing).empty());
-        expect(gr::testing::initFailures<UnpackBits>(packing).empty());
-        const std::vector<OffDefault> repacking{{"bits_in", gr::Size_t{2U}}, {"bits_out", gr::Size_t{4U}}, {"input_bit_order", std::string("lsb_first")}, {"output_bit_order", std::string("lsb_first")}};
-        expect(gr::testing::initFailures<RepackBits>(with(repacking, {{"flush_partial", false}})).empty());
-        expect(gr::testing::initFailures<RecordRepackBits>(repacking).empty());
-
         const std::vector<OffDefault> coding{{"modulus", gr::Size_t{4U}}, {"coding", std::string("nrzi")}, {"initial_state", gr::Size_t{1U}}};
         expect(gr::testing::initFailures<DifferentialEncoder<std::uint8_t>>(coding).empty());
         expect(gr::testing::initFailures<DifferentialDecoder<std::uint8_t>>(coding).empty());

@@ -1,3 +1,5 @@
+add_ut_test(qa_BitPacking)
+target_link_libraries(qa_BitPacking PRIVATE gr-math gr-testing)
 add_ut_test(qa_Math)
 target_link_libraries(qa_Math PRIVATE gr-math gr-testing)
 add_ut_test(qa_MathMultiplyDivide)
@@ -12,6 +14,8 @@ add_ut_test(qa_Rotator)
 target_link_libraries(qa_Rotator PRIVATE gr-math gr-testing)
 add_ut_test(qa_Unary)
 target_link_libraries(qa_Unary PRIVATE gr-math-headers)
+add_ut_test(qa_MathSettingsInit)
+target_link_libraries(qa_MathSettingsInit PRIVATE gr-math gr-testing)
 
 # one graph file per Unary alias, one for the forwarded tags, and three for an int16 scale, a complex scale and an
 # offset alone; each chain a VectorSource into the alias into an ExpectSink
