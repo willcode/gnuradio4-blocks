@@ -45,9 +45,8 @@ foreach(
   sign
   deg-to-rad
   rad-to-deg
-  magnitude
   magnitude-squared
-  phase
+  angle
   real
   imag
   tags
@@ -65,3 +64,9 @@ foreach(
     PLUGIN_DIRS
     $<TARGET_FILE_DIR:GrMathBlocksShared>)
 endforeach()
+
+gr_add_graph_test(
+  graph_math_converter_ports
+  graphs/converter-ports.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrMathBlocksShared>)

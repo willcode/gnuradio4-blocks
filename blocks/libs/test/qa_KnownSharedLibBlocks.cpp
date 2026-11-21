@@ -6,6 +6,7 @@
 #include <format>
 #include <iostream>
 #include <string>
+#include <string_view>
 
 using namespace boost::ut;
 
@@ -220,6 +221,20 @@ const boost::ut::suite TagTests = [] {
         expect(registry.contains("gr::blocks::math::UnpackBits"sv));
         expect(registry.contains("gr::blocks::math::RepackBits"sv));
         expect(registry.contains("gr::blocks::math::RecordRepackBits"sv));
+        expect(registry.contains("gr::blocks::math::Abs<float32>"sv));
+        expect(registry.contains("gr::blocks::math::Abs<complex<float32>>"sv));
+        expect(registry.contains("gr::blocks::math::Angle<complex<float32>>"sv));
+        expect(registry.contains("gr::blocks::math::Real<complex<float32>>"sv));
+        expect(registry.contains("gr::blocks::math::Imag<complex<float32>>"sv));
+        expect(registry.contains("gr::blocks::math::MagnitudeSquared<complex<float32>>"sv));
+        expect(registry.contains("gr::blocks::math::RadToDeg<float32>"sv));
+        expect(registry.contains("gr::blocks::math::DegToRad<float64>"sv));
+        // none of these converter names is registered: math::Abs, Angle, Real, Imag, RadToDeg and DegToRad hold the conversions
+        for (std::string_view removed : {"gr::blocks::basic::Abs<"sv, "gr::blocks::basic::Arg<"sv, "gr::blocks::basic::Real<"sv, "gr::blocks::basic::Imag<"sv, "gr::blocks::basic::RadiansToDegree<"sv, "gr::blocks::basic::DegreeToRadians<"sv, "gr::blocks::math::Magnitude<"sv, "gr::blocks::math::Phase<"sv}) {
+            for (const std::string& key : registry.keys()) {
+                expect(!key.starts_with(removed)) << std::format("{} is registered", key);
+            }
+        }
         expect(registry.contains("gr::blocks::digital::AdditiveScrambler<uint8>"sv));
         expect(registry.contains("gr::blocks::digital::AdditiveScrambler<gr::DataSet<uint8>>"sv));
         expect(registry.contains("gr::blocks::digital::MultiplicativeScrambler"sv));
