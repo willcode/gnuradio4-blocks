@@ -5,6 +5,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/VectorSource.hpp>
 #include <gnuradio-4.0/testing/GraphTestBlocks.hpp>
+#include <gnuradio-4.0/testing/TestSpans.hpp>
 
 #include <algorithm>
 #include <array>
@@ -402,6 +403,31 @@ const boost::ut::suite<"FdSource and FdSink"> fdIoTests = [] {
         ::close(directory);
     };
 #endif
+
+    "a descriptor that is not open ends the source's work, and closing it returns the reason"_test = [] {
+        constexpr int      kNotOpen = 1'000'000; // above any descriptor this process opens
+        FdSource<float>    source;
+        std::vector<float> buffer(4UZ);
+        source._fd = kNotOpen;
+        gr::blocks::testing::span::OutputSpan<float> out{std::span<float>(buffer)};
+        expect(source.processBulk(out) == gr::work::Status::ERROR);
+        expect(eq(out.count, 0UZ));
+
+        const auto closed = gr::blocks::fileio::detail::closeDescriptor(kNotOpen);
+        expect(fatal(!closed.has_value()));
+        expect(closed.error().message.contains(std::format("closing descriptor {} failed", kNotOpen))) << closed.error().message;
+    };
+
+    "a descriptor that is not open ends the sink's work and consumes nothing"_test = [] {
+        constexpr int            kNotOpen = 1'000'000; // above any descriptor this process opens
+        FdSink<float>            sink;
+        const std::vector<float> samples(4UZ, 1.f);
+        sink._fd = kNotOpen;
+        gr::blocks::testing::span::InputSpan<float> in{std::span<const float>(samples)};
+        expect(sink.processBulk(in) == gr::work::Status::ERROR);
+        expect(eq(in.consumed, 0UZ));
+        expect(eq(sink.status.n_samples.value, gr::Size_t{0U}));
+    };
 
     "a descriptor that is closed or open the other way refuses the start"_test = [] {
         Pipe              pipe;

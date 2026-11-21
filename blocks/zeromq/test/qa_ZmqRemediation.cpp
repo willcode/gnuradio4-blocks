@@ -33,10 +33,10 @@ T value(int n) {
 
 template<typename T>
 std::vector<std::uint8_t> frame(int n) {
-    auto bytes = zd::serialize_tag_header(10, {{10, gr::pmt::Value{"label"}, gr::pmt::Value{n}, {}}});
+    auto bytes = zd::serialize_tag_header(10, {{10, gr::pmt::Value{"label"}, gr::pmt::Value{n}, {}}}).value();
     auto v     = value<T>(n);
     if constexpr (std::same_as<T, gr::pmt::Value>) {
-        auto payload = zd::serialize_pmt(v, PmtWireFormat::gr4_yaml_v1);
+        auto payload = zd::serialize_pmt(v, PmtWireFormat::gr4_yaml_v1).value();
         bytes.insert(bytes.end(), payload.begin(), payload.end());
     } else if constexpr (std::same_as<T, std::vector<float>>) {
         zd::append_bytes(bytes, v.data(), v.size() * sizeof(float));
@@ -137,7 +137,7 @@ void message_tags_retry(const std::string& key = {}, std::size_t tagged_item = 1
     }
     peer.connect(sink.last_endpoint());
     // Pump the inproc attach/subscription commands before starting the batch.
-    expect(sink._transport.wait_writable(1000));
+    expect(sink._transport.wait_writable(1000).value_or(false));
     if constexpr (pub) {
         expect(sink._transport.socket().get(zmq::sockopt::socket_type) == zmq::socket_type::pub);
         // A received probe proves the subscriber is established. Drain it fully.
@@ -196,7 +196,7 @@ void message_tags_retry(const std::string& key = {}, std::size_t tagged_item = 1
             }
             std::uint64_t                       offset = 0;
             std::vector<zd::ZmqTagHeaderRecord> tags;
-            const auto                          consumed_bytes = zd::parse_tag_header(static_cast<const std::uint8_t*>(msg.data()), msg.size(), offset, tags);
+            const auto                          consumed_bytes = zd::parse_tag_header(static_cast<const std::uint8_t*>(msg.data()), msg.size(), offset, tags).value();
             // Decode payload independently of the receiving blocks.
             if constexpr (std::same_as<T, gr::pmt::Value>) {
                 expect(zd::deserialize_pmt(static_cast<const std::uint8_t*>(msg.data()) + consumed_bytes, msg.size() - consumed_bytes, PmtWireFormat::gr4_yaml_v1) == value<T>(static_cast<int>(received + 1)));
@@ -237,7 +237,7 @@ void req_refusal_recovery() {
     for (const int n : {0, 0, 1, 0, 2}) {
         if (!source._req_pending) {
             const std::uint32_t count = 1;
-            expect(source._transport.wait_writable(1000));
+            expect(source._transport.wait_writable(1000).value_or(false));
             expect(source._transport.socket().send(zmq::buffer(&count, sizeof(count))).has_value());
             source._req_pending       = true;
             source._req_pending_since = std::chrono::steady_clock::now();
@@ -294,7 +294,7 @@ void publication_error() {
     peer.connect(source.last_endpoint());
     if constexpr (req) {
         const std::uint32_t count = 1;
-        expect(source._transport.wait_writable(1000));
+        expect(source._transport.wait_writable(1000).value_or(false));
         expect(source._transport.socket().send(zmq::buffer(&count, sizeof(count))).has_value());
         source._req_pending = true;
         zmq::message_t request;
@@ -410,7 +410,7 @@ void decode_allocation_error() {
     source.start();
     auto peer = zd::ZmqTransportTestAccess::peer(source._transport, zmq::socket_type::push);
     peer.connect(source.last_endpoint());
-    send(peer, zd::serialize_pmt(gr::pmt::Value{"value requiring a map allocation"}, PmtWireFormat::gr4_yaml_v1));
+    send(peer, zd::serialize_pmt(gr::pmt::Value{"value requiring a map allocation"}, PmtWireFormat::gr4_yaml_v1).value());
     gr::PortIn<gr::pmt::Value> reader;
     expect(source.out.connect(reader).has_value());
     bool propagated = false;
@@ -429,6 +429,61 @@ void decode_allocation_error() {
     expect(propagated);
     expect(eq(source.receive_statistics().refused_messages, std::uint64_t{0}));
     source.stop();
+}
+// A value the GR3 wire format cannot carry ends processBulk with ERROR and leaves the value unconsumed.
+template<template<typename> typename Sink>
+void unencodable_value_ends_work() {
+    constexpr bool       pub = std::same_as<Sink<gr::pmt::Value>, ZmqPubSink<gr::pmt::Value>>;
+    constexpr bool       rep = std::same_as<Sink<gr::pmt::Value>, ZmqRepSink<gr::pmt::Value>>;
+    Sink<gr::pmt::Value> sink;
+    expect(sink.set({{"endpoint", std::string("inproc://unencodable")}, {"timeout", rep ? 1000 : 0}, {"linger", 0}, {"pmt_wire_format", std::string("gr3")}}).has_value());
+    sink.start();
+    auto peer = zd::ZmqTransportTestAccess::peer(sink._transport, pub ? zmq::socket_type::sub : (rep ? zmq::socket_type::req : zmq::socket_type::pull));
+    peer.set(zmq::sockopt::linger, 0);
+    if constexpr (pub) {
+        peer.set(zmq::sockopt::subscribe, "");
+    }
+    peer.connect(sink.last_endpoint());
+    if constexpr (rep) {
+        const std::uint32_t count = 1;
+        expect(peer.send(zmq::buffer(&count, sizeof(count))).has_value());
+    } else {
+        expect(sink._transport.wait_writable(1000).value_or(false));
+    }
+    gr::PortOut<gr::pmt::Value> writer;
+    expect(writer.connect(sink.in).has_value());
+    {
+        auto output = writer.reserve<none>(1);
+        output[0]   = gr::pmt::Value(std::string(65536, 'x'));
+        output.publish(1);
+    }
+    {
+        auto input = sink.in.template get<none>(1);
+        expect(sink.processBulk(input) == gr::work::Status::ERROR);
+    }
+    expect(eq(sink.in.streamReader().available(), 1UZ));
+    expect(eq(sink.send_statistics().messages, std::uint64_t{0}));
+    sink.stop();
+}
+
+// Returns the one refusal of a set() as "key: reason", or an empty string when the set is taken; with running, the block runs during the set.
+template<typename Block>
+std::string set_refusal(const gr::property_map& changes, bool running) {
+    using gr::lifecycle::State;
+    Block block;
+    expect(block.set({{"endpoint", std::string("inproc://set-refusal")}, {"bind", true}, {"linger", 0}}).has_value());
+    if (running) {
+        expect(fatal(block.changeStateTo(State::INITIALISED).has_value() && block.changeStateTo(State::RUNNING).has_value()));
+    }
+    const auto  taken = block.set(changes, gr::settings::noWait);
+    std::string refusal;
+    if (!taken.has_value() && taken.error().size() == 1UZ) {
+        refusal = std::format("{}: {}", taken.error().front().key, taken.error().front().reason);
+    }
+    if (running) {
+        expect(block.changeStateTo(State::REQUESTED_STOP).has_value() && block.changeStateTo(State::STOPPED).has_value());
+    }
+    return refusal;
 }
 } // namespace
 const suite remediation = [] {
@@ -453,24 +508,16 @@ const suite remediation = [] {
     "Decoder allocation failure propagates"_test                  = decode_allocation_error;
     "Peer-controlled lengths are rejected before allocation"_test = [] {
         const std::vector<std::uint8_t> huge_yaml{255, 255, 255, 255};
-        auto                            huge_tags = zd::serialize_tag_header(0, {});
+        auto                            huge_tags = zd::serialize_tag_header(0, {}).value();
         std::fill(huge_tags.begin() + 11, huge_tags.end(), std::uint8_t{255});
         bool            yaml_refused = false, tags_refused = false;
         FailingResource resource;
         {
             DefaultResourceGuard guard{&resource};
-            try {
-                std::ignore = zd::deserialize_pmt(huge_yaml.data(), huge_yaml.size(), PmtWireFormat::gr4_yaml_v1);
-            } catch (const std::runtime_error&) {
-                yaml_refused = true;
-            }
+            yaml_refused                               = !zd::deserialize_pmt(huge_yaml.data(), huge_yaml.size(), PmtWireFormat::gr4_yaml_v1).has_value();
             std::uint64_t                       offset = 0;
             std::vector<zd::ZmqTagHeaderRecord> tags;
-            try {
-                std::ignore = zd::parse_tag_header(huge_tags.data(), huge_tags.size(), offset, tags);
-            } catch (const std::runtime_error&) {
-                tags_refused = true;
-            }
+            tags_refused = !zd::parse_tag_header(huge_tags.data(), huge_tags.size(), offset, tags).has_value();
         }
         expect(yaml_refused);
         expect(tags_refused);
@@ -522,12 +569,33 @@ const suite remediation = [] {
         message_tags_retry<ZmqPubSink, std::vector<float>>();
         message_tags_retry<ZmqPubSink, std::vector<float>>("", 4);
     };
-    "Pub topic PMT per-message tags and retry"_test = [] { message_tags_retry<ZmqPubSink, gr::pmt::Value>("topic"); };
-    "Pull PMT refusal prefix"_test                  = [] { refusal_prefix<ZmqPullSource, gr::pmt::Value>(); };
-    "Sub PMT refusal prefix"_test                   = [] { refusal_prefix<ZmqSubSource, gr::pmt::Value>(); };
-    "Pull vector refusal prefix"_test               = [] { refusal_prefix<ZmqPullSource, std::vector<float>>(); };
-    "Sub vector refusal prefix"_test                = [] { refusal_prefix<ZmqSubSource, std::vector<float>>(); };
-    "Pull scalar refusal prefix"_test               = [] { refusal_prefix<ZmqPullSource, float>(); };
-    "Sub scalar refusal prefix"_test                = [] { refusal_prefix<ZmqSubSource, float>(); };
+    "Pub topic PMT per-message tags and retry"_test                  = [] { message_tags_retry<ZmqPubSink, gr::pmt::Value>("topic"); };
+    "Pull PMT refusal prefix"_test                                   = [] { refusal_prefix<ZmqPullSource, gr::pmt::Value>(); };
+    "Sub PMT refusal prefix"_test                                    = [] { refusal_prefix<ZmqSubSource, gr::pmt::Value>(); };
+    "Pull vector refusal prefix"_test                                = [] { refusal_prefix<ZmqPullSource, std::vector<float>>(); };
+    "Sub vector refusal prefix"_test                                 = [] { refusal_prefix<ZmqSubSource, std::vector<float>>(); };
+    "Pull scalar refusal prefix"_test                                = [] { refusal_prefix<ZmqPullSource, float>(); };
+    "Sub scalar refusal prefix"_test                                 = [] { refusal_prefix<ZmqSubSource, float>(); };
+    "Push PMT value the wire format cannot carry ends work"_test     = [] { unencodable_value_ends_work<ZmqPushSink>(); };
+    "Pub PMT value the wire format cannot carry ends work"_test      = [] { unencodable_value_ends_work<ZmqPubSink>(); };
+    "Rep PMT value the wire format cannot carry ends work"_test      = [] { unencodable_value_ends_work<ZmqRepSink>(); };
+    "set refuses a negative timeout and a size limit below one"_test = [] {
+        const std::string timeoutRefusal = "timeout: ZMQ timeout must be non-negative";
+        const std::string sizeRefusal    = "max_message_size: ZMQ maximum message size must be positive";
+        for (const bool running : {false, true}) {
+            expect(eq(set_refusal<ZmqPushSink<float>>({{"timeout", -1}}, running), timeoutRefusal)) << running;
+            expect(eq(set_refusal<ZmqPubSink<float>>({{"timeout", -1}}, running), timeoutRefusal)) << running;
+            expect(eq(set_refusal<ZmqRepSink<float>>({{"timeout", -1}}, running), timeoutRefusal)) << running;
+            expect(eq(set_refusal<ZmqPullSource<float>>({{"timeout", -1}}, running), timeoutRefusal)) << running;
+            expect(eq(set_refusal<ZmqSubSource<float>>({{"timeout", -1}}, running), timeoutRefusal)) << running;
+            expect(eq(set_refusal<ZmqReqSource<float>>({{"timeout", -1}}, running), timeoutRefusal)) << running;
+            for (const std::int64_t size : {std::int64_t{0}, std::int64_t{-1}}) {
+                expect(eq(set_refusal<ZmqRepSink<float>>({{"max_message_size", size}}, running), sizeRefusal)) << running << size;
+                expect(eq(set_refusal<ZmqPullSource<float>>({{"max_message_size", size}}, running), sizeRefusal)) << running << size;
+                expect(eq(set_refusal<ZmqSubSource<float>>({{"max_message_size", size}}, running), sizeRefusal)) << running << size;
+                expect(eq(set_refusal<ZmqReqSource<float>>({{"max_message_size", size}}, running), sizeRefusal)) << running << size;
+            }
+        }
+    };
 };
 int main() { return boost::ut::cfg<boost::ut::override>.run(); }

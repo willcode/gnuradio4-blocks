@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -322,6 +323,28 @@ using namespace qa_stream_packet_io;
 
 const boost::ut::suite<"StreamPacketSink"> streamPacketSinkTests = [] {
     using namespace boost::ut;
+
+    // a position that cannot count the next chunk ends the sink's work with ERROR, and the sink consumes no sample
+    "a stream position that would overflow ends the sink's work"_test = [] {
+        const Endpoint           endpoint;
+        StreamPacketSink<Sample> sink({{"endpoint", endpoint.uri}, {"bind", true}, {"pattern", std::string("push")}, {"initial_position", std::uint64_t{std::numeric_limits<std::uint64_t>::max() - 1U}}});
+        boost::ut::expect(boost::ut::fatal(sink.check({}).has_value()));
+        sink.start();
+        gr::PortOut<Sample> writer;
+        expect(writer.connect(sink.in).has_value());
+        {
+            auto output = writer.reserve<gr::SpanReleasePolicy::ProcessNone>(4UZ);
+            std::ranges::fill(output, Sample{});
+            output.publish(4UZ);
+        }
+        {
+            auto input = sink.in.get<gr::SpanReleasePolicy::ProcessNone>(4UZ);
+            expect(sink.processBulk(input) == gr::work::Status::ERROR);
+        }
+        expect(eq(sink.in.streamReader().available(), 4UZ));
+        expect(eq(sink.counters().samplesSent, std::uint64_t{0}));
+        sink.stop();
+    };
 
     "the settings that gate start() are checked before any socket opens"_test = [] {
         const Endpoint endpoint;

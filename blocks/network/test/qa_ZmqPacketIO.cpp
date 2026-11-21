@@ -364,9 +364,25 @@ void reseal(std::vector<std::uint8_t>& header) {
 const boost::ut::suite<"ZmqPacketSink"> zmqPacketSinkTests = [] {
     using namespace boost::ut;
 
-    // The criterion the tier gate's second process stands in for: an envelope verified against a socket that is not
-    // one of these blocks is the smallest thing that proves the format is a format rather than a convention between
-    // two copies of one implementation.
+    "the envelope transport returns what libzmq refused, with the endpoint named"_test = [] {
+        namespace envelope = gr::blocks::network::detail::zmqenvelope;
+        using envelope::Pattern;
+        envelope::SendQueue sender;
+        sender.configure(4UZ, 4096ULL, false);
+        const auto sent = sender.start({.endpoint = "127.0.0.1:5555", .pattern = Pattern::Push}, "sender");
+        expect(!sent.has_value()) << "a send socket opened on an endpoint with no transport";
+        if (!sent) {
+            expect(sent.error().message.contains("names no transport")) << sent.error().message;
+        }
+        envelope::Receiver receiver;
+        const auto         received = receiver.start({.endpoint = "127.0.0.1:5555", .pattern = Pattern::Pull, .maxMessageBytes = 4096ULL}, "receiver", [](std::span<zmq::message_t>, std::size_t, std::uint64_t) {});
+        expect(!received.has_value()) << "a receive socket opened on an endpoint with no transport";
+        if (!received) {
+            expect(received.error().message.contains("names no transport")) << received.error().message;
+        }
+    };
+
+    // A raw socket, which shares no code with these blocks, checks the envelope on the wire.
     "the envelope on the wire is the golden one"_test = [] {
         const Endpoint endpoint;
         RawPeer        peer(zmq::socket_type::sub, endpoint.uri, false);

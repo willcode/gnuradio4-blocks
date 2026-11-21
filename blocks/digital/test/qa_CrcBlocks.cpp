@@ -375,6 +375,35 @@ const boost::ut::suite<"crc blocks"> crcBlockTests = [] {
         gr::blocks::testing::span::OutputSpan<Record> failSpan{std::span<Record>(failBuffer)};
         expect(checker.processBulk(checkIn, okSpan, failSpan) == gr::work::Status::INSUFFICIENT_INPUT_ITEMS) << "CrcCheck";
     };
+
+    "a record of two signals ends the run of either block and is left in the input"_test = [] {
+        CrcAppend         appender = make<CrcAppend>(settingsOf(kSets[0], "big"));
+        CrcCheck          checker  = make<CrcCheck>(settingsOf(kSets[0], "big"));
+        const std::vector bytes{std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}, std::uint8_t{4}, std::uint8_t{5}, std::uint8_t{6}};
+        Record            twoSignals = makeRecord(std::span<const std::uint8_t>(bytes));
+        twoSignals.signal_names.emplace_back("second");
+        const std::vector<Record> input{twoSignals};
+
+        const auto payload = gr::blocks::digital::detail::payloadOf(twoSignals);
+        expect(fatal(!payload.has_value()));
+        expect(payload.error().message.contains("this DataSet carries 2 signals")) << payload.error().message;
+
+        std::vector<Record>                           outBuffer(1UZ);
+        gr::blocks::testing::span::InputSpan<Record>  appendIn{std::span<const Record>(input)};
+        gr::blocks::testing::span::OutputSpan<Record> appendOut{std::span<Record>(outBuffer)};
+        expect(appender.processBulk(appendIn, appendOut) == gr::work::Status::ERROR) << "CrcAppend";
+        expect(eq(appendIn.consumed, 0UZ));
+        expect(eq(appendOut.count, 0UZ));
+
+        std::vector<Record>                           okBuffer(1UZ);
+        std::vector<Record>                           failBuffer(1UZ);
+        gr::blocks::testing::span::InputSpan<Record>  checkIn{std::span<const Record>(input)};
+        gr::blocks::testing::span::OutputSpan<Record> okSpan{std::span<Record>(okBuffer)};
+        gr::blocks::testing::span::OutputSpan<Record> failSpan{std::span<Record>(failBuffer)};
+        expect(checker.processBulk(checkIn, okSpan, failSpan) == gr::work::Status::ERROR) << "CrcCheck";
+        expect(eq(checkIn.consumed, 0UZ));
+        expect(eq(okSpan.count + failSpan.count, 0UZ));
+    };
 };
 
 int main() { /* not needed for UT */ }

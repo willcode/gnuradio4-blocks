@@ -81,6 +81,34 @@ const boost::ut::suite<"DataSinkRegistry"> dataSinkRegistryTests = [] {
         expect(owner->changeStateTo(gr::lifecycle::State::REQUESTED_STOP).has_value());
         expect(globalDataSinkRegistry().getStreamingPoller<float>(DataSinkQuery::signalName("shared_signal")) == nullptr) << "gone after the owner stops";
     };
+
+    "the registry returns the reason it refuses a signal name"_test = [] {
+        gr::blocks::basic::DataSinkRegistry registry;
+        gr::blocks::basic::DataSink<float>  first;
+        gr::blocks::basic::DataSink<float>  second;
+        first.settings.signal_name.value  = "taken";
+        second.settings.signal_name.value = "taken";
+        expect(fatal(registry.registerSink(&first).has_value()));
+
+        const auto duplicate = registry.registerSink(&second);
+        expect(fatal(!duplicate.has_value()));
+        expect(duplicate.error().message.contains("Sink with the signal_name `taken` is already registered")) << duplicate.error().message;
+
+        second.settings.signal_name.value = "free";
+        expect(fatal(registry.registerSink(&second).has_value()));
+        const auto renamed = registry.updateSignalName(&second, "free", "taken");
+        expect(fatal(!renamed.has_value()));
+        expect(renamed.error().message.contains("Sink with signal_name `taken` is already registered")) << renamed.error().message;
+        const auto toEmpty = registry.updateSignalName(&second, "free", "");
+        expect(fatal(!toEmpty.has_value()));
+        expect(toEmpty.error().message.contains("The new signal_name is an empty string")) << toEmpty.error().message;
+        const auto fromEmpty = registry.updateSignalName(&second, "", "other");
+        expect(fatal(!fromEmpty.has_value()));
+        expect(fromEmpty.error().message.contains("The old signal_name is an empty string")) << fromEmpty.error().message;
+
+        registry.unregisterSink(&first);
+        registry.unregisterSink(&second);
+    };
 };
 
 int main() { /* tests are statically executed */ }

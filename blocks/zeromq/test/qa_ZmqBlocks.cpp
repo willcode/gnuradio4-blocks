@@ -1117,12 +1117,10 @@ std::vector<std::uint8_t> legacy_dict_with_nested_value(std::size_t value_depth)
     return bytes;
 }
 
-// the DecodeError text for a refused buffer, or an empty optional for a buffer that decodes
+// the error text for a refused buffer, or an empty optional for a buffer that decodes
 std::optional<std::string> legacy_refusal(const std::vector<std::uint8_t>& bytes) {
-    try {
-        std::ignore = legacy_pmt::deserialize_from_legacy(bytes.data(), bytes.size());
-    } catch (const zdetail::DecodeError& error) {
-        return std::string(error.what());
+    if (auto decoded = legacy_pmt::deserialize_from_legacy(bytes.data(), bytes.size()); !decoded) {
+        return decoded.error().message;
     }
     return std::nullopt;
 }
@@ -1142,9 +1140,12 @@ ChildDecode legacy_decode_in_child(const std::vector<std::uint8_t>& bytes, bool 
         std::thread worker([&] {
             try {
                 const auto decoded = legacy_pmt::deserialize_from_legacy(bytes.data(), bytes.size());
-                code               = !round_trip || legacy_pmt::serialize_to_legacy(decoded) == bytes ? 1 : 3;
-            } catch (const zdetail::DecodeError&) {
-                code = 0;
+                if (!decoded) {
+                    code = 0;
+                } else {
+                    const auto encoded = legacy_pmt::serialize_to_legacy(*decoded);
+                    code               = !round_trip || (encoded && *encoded == bytes) ? 1 : 3;
+                }
             } catch (...) {
                 code = 2;
             }
@@ -1255,7 +1256,7 @@ const suite ZmqBlocksTests = [] {
         expect(fg.connect<"out", "in">(pull, sink).has_value());
 
         std::vector<float>                     vec{1.0f, 2.0f, 3.0f, 4.0f};
-        auto                                   serialized = zdetail::serialize_pmt(gr::pmt::Value(gr::Tensor<float>(gr::data_from, vec)), gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1);
+        auto                                   serialized = zdetail::serialize_pmt(gr::pmt::Value(gr::Tensor<float>(gr::data_from, vec)), gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1).value();
         std::vector<std::vector<std::uint8_t>> messages(n_messages, serialized);
         auto                                   sender = spawn_push_sender(TestEndpoint::bound_by(pull), std::move(messages));
 
@@ -1448,7 +1449,7 @@ const suite ZmqBlocksTests = [] {
 
         auto                                                                  sender = spawn_push_sender(TestEndpoint::bound_by(pull), std::vector<std::vector<std::uint8_t>>{
                                                                           {0xFF},
-                                                                          legacy_pmt::serialize_to_legacy(gr::pmt::Value(int32_t{42})),
+                                                                          legacy_pmt::serialize_to_legacy(gr::pmt::Value(int32_t{42})).value(),
                                                                       });
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multi_threaded> sched;
         expect(sched.exchange(std::move(fg)).has_value());
@@ -1579,7 +1580,7 @@ const suite ZmqBlocksTests = [] {
         auto                                                                  sender = spawn_pub_sender(TestEndpoint::bound_by(sub), key,
                                                                              std::vector<std::vector<std::uint8_t>>{
                 {0xFF},
-                legacy_pmt::serialize_to_legacy(gr::pmt::Value(int32_t{44})),
+                legacy_pmt::serialize_to_legacy(gr::pmt::Value(int32_t{44})).value(),
             });
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multi_threaded> sched;
         expect(sched.exchange(std::move(fg)).has_value());
@@ -1777,7 +1778,7 @@ const suite ZmqBlocksTests = [] {
 
         auto                                                                  responder = spawn_rep_sequence_responder(TestEndpoint::bound_by(source), {
                                                                                           {0xFF},
-                                                                                          legacy_pmt::serialize_to_legacy(gr::pmt::Value(int32_t{46})),
+                                                                                          legacy_pmt::serialize_to_legacy(gr::pmt::Value(int32_t{46})).value(),
                                                                                       });
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multi_threaded> sched;
         expect(sched.exchange(std::move(fg)).has_value());
@@ -1839,7 +1840,7 @@ const suite ZmqBlocksTests = [] {
             expect(eq(messages.size(), fixtures.size()));
             if (messages.size() == fixtures.size()) {
                 for (std::size_t i = 0; i < fixtures.size(); ++i) {
-                    expect(messages[i] == legacy_pmt::serialize_to_legacy(fixtures[i]));
+                    expect(messages[i] == legacy_pmt::serialize_to_legacy(fixtures[i]).value());
                 }
             }
         }
@@ -1848,21 +1849,19 @@ const suite ZmqBlocksTests = [] {
     "Pull source receives supported legacy PMT fixtures"_test = [] {
         const auto fixtures = make_pmt_fixtures();
         for (std::size_t i = 0; i < fixtures.size(); ++i) {
-            const auto serialized = legacy_pmt::serialize_to_legacy(fixtures[i]);
-            const auto roundtrip  = legacy_pmt::deserialize_from_legacy(serialized.data(), serialized.size());
-            expect(legacy_pmt::serialize_to_legacy(roundtrip) == serialized);
+            const auto serialized = legacy_pmt::serialize_to_legacy(fixtures[i]).value();
+            const auto roundtrip  = legacy_pmt::deserialize_from_legacy(serialized.data(), serialized.size()).value();
+            expect(legacy_pmt::serialize_to_legacy(roundtrip).value() == serialized);
         }
     };
 
     "Pull source rejects invalid legacy PMT payload"_test = [] {
         const std::vector<std::uint8_t> invalid{0xFF};
-        bool                            threw = false;
-        try {
-            std::ignore = legacy_pmt::deserialize_from_legacy(invalid.data(), invalid.size());
-        } catch (...) {
-            threw = true;
+        const auto                      decoded = legacy_pmt::deserialize_from_legacy(invalid.data(), invalid.size());
+        expect(!decoded.has_value());
+        if (!decoded) {
+            expect(eq(decoded.error().message, std::string("Unsupported or unknown legacy PMT tag")));
         }
-        expect(threw);
     };
 
     "PMT wire format defaults to GR4 YAML v1"_test = [] {
@@ -1874,25 +1873,25 @@ const suite ZmqBlocksTests = [] {
         const auto fixtures = make_pmt_fixtures();
         for (std::size_t index = 0; index < fixtures.size(); ++index) {
             const auto& value         = fixtures[index];
-            const auto  yaml_v1_bytes = zdetail::serialize_pmt(value, gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1);
-            const auto  decoded       = zdetail::deserialize_pmt(yaml_v1_bytes.data(), yaml_v1_bytes.size(), gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1);
+            const auto  yaml_v1_bytes = zdetail::serialize_pmt(value, gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1).value();
+            const auto  decoded       = zdetail::deserialize_pmt(yaml_v1_bytes.data(), yaml_v1_bytes.size(), gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1).value();
             expect(decoded.value_type() == value.value_type()) << "fixture " << index;
             expect(decoded.container_type() == value.container_type()) << "fixture " << index;
             if (index < 15UZ) {
                 expect(decoded == value) << "scalar fixture " << index;
             } else if (value.container_type() != gr::pmt::Value::ContainerType::Map) {
-                expect(zdetail::serialize_pmt(decoded, gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1) == yaml_v1_bytes) << "container fixture " << index;
+                expect(zdetail::serialize_pmt(decoded, gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1).value() == yaml_v1_bytes) << "container fixture " << index;
             }
         }
 
         const auto& value     = fixtures.front();
-        const auto  gr3_bytes = zdetail::serialize_pmt(value, gr::blocks::zeromq::PmtWireFormat::gr3);
-        expect(zdetail::deserialize_pmt(gr3_bytes.data(), gr3_bytes.size(), gr::blocks::zeromq::PmtWireFormat::gr3) == value);
+        const auto  gr3_bytes = zdetail::serialize_pmt(value, gr::blocks::zeromq::PmtWireFormat::gr3).value();
+        expect(zdetail::deserialize_pmt(gr3_bytes.data(), gr3_bytes.size(), gr::blocks::zeromq::PmtWireFormat::gr3).value() == value);
 
-        const auto                               gr4_header = zdetail::serialize_tag_header(0, {{0, gr::pmt::Value("key"), value, gr::pmt::Value("src")}});
+        const auto                               gr4_header = zdetail::serialize_tag_header(0, {{0, gr::pmt::Value("key"), value, gr::pmt::Value("src")}}).value();
         std::uint64_t                            offset     = 0;
         std::vector<zdetail::ZmqTagHeaderRecord> tags;
-        std::ignore = zdetail::parse_tag_header(gr4_header.data(), gr4_header.size(), offset, tags);
+        expect(zdetail::parse_tag_header(gr4_header.data(), gr4_header.size(), offset, tags).has_value());
         expect(eq(tags.size(), static_cast<std::size_t>(1)));
         if (tags.size() == 1) {
             expect(eq(tags.front().key.value_or(std::string_view{}), std::string_view{"key"}));
@@ -1900,47 +1899,58 @@ const suite ZmqBlocksTests = [] {
             expect(eq(tags.front().srcid.value_or(std::string_view{}), std::string_view{"src"}));
         }
 
-        bool truncated_threw = false;
-        try {
-            const std::vector<std::uint8_t> truncated{0, 0, 0, 4, 'x'};
-            std::ignore = zdetail::deserialize_pmt(truncated.data(), truncated.size(), gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1);
-        } catch (const std::runtime_error& error) {
-            truncated_threw = std::string_view(error.what()).find("truncated") != std::string_view::npos;
-        }
-        expect(truncated_threw);
+        const std::vector<std::uint8_t> truncated{0, 0, 0, 4, 'x'};
+        const auto                      truncated_decoded = zdetail::deserialize_pmt(truncated.data(), truncated.size(), gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1);
+        expect(!truncated_decoded.has_value() && truncated_decoded.error().message.contains("truncated"));
 
-        bool wrong_format_threw = false;
-        try {
-            std::ignore = zdetail::deserialize_pmt(gr3_bytes.data(), gr3_bytes.size(), gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1);
-        } catch (const std::runtime_error& error) {
-            wrong_format_threw = !std::string_view(error.what()).empty();
-        }
-        expect(wrong_format_threw);
+        const auto wrong_format = zdetail::deserialize_pmt(gr3_bytes.data(), gr3_bytes.size(), gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1);
+        expect(!wrong_format.has_value() && !wrong_format.error().message.empty());
     };
 
     "ZMQ rejects negative timeouts"_test = [] {
-        bool threw = false;
-        try {
-            zdetail::ZmqSocketTransport::require_nonnegative_timeout(-1);
-        } catch (const std::invalid_argument&) {
-            threw = true;
+        const auto refused = zdetail::ZmqSocketTransport::require_nonnegative_timeout(-1);
+        expect(!refused.has_value());
+        if (!refused) {
+            expect(eq(refused.error().message, std::string("ZMQ timeout must be non-negative")));
         }
-        expect(threw);
+        expect(zdetail::ZmqSocketTransport::require_nonnegative_timeout(0).has_value());
+
+        zdetail::ZmqSocketTransport transport{zmq::socket_type::pull};
+        for (const auto& wait : {transport.wait_readable(-1), transport.wait_writable(-1)}) {
+            expect(!wait.has_value());
+            if (!wait) {
+                expect(eq(wait.error().message, std::string("ZMQ timeout must be non-negative")));
+            }
+        }
     };
 
     "ZMQ applies and validates the inbound message-size limit"_test = [] {
-        bool threw = false;
-        try {
-            zdetail::ZmqSocketTransport::require_positive_max_message_size(0);
-        } catch (const std::invalid_argument&) {
-            threw = true;
+        const auto refused = zdetail::ZmqSocketTransport::require_positive_max_message_size(0);
+        expect(!refused.has_value());
+        if (!refused) {
+            expect(eq(refused.error().message, std::string("ZMQ maximum message size must be positive")));
         }
-        expect(threw);
 
         zdetail::ZmqSocketTransport transport{zmq::socket_type::pull};
-        transport.open(endpoint_for(57), true, 0, -1, false, 4096);
+        const auto                  refusedOpen = transport.open(endpoint_for(57), true, 0, -1, false, 0);
+        expect(!refusedOpen.has_value());
+        if (!refusedOpen) {
+            expect(eq(refusedOpen.error().message, std::string("ZMQ maximum message size must be positive")));
+        }
+        expect(transport.open(endpoint_for(57), true, 0, -1, false, 4096).has_value());
         auto operation = transport.acquire_operation_guard();
         expect(eq(transport.socket().get(zmq::sockopt::maxmsgsize), std::int64_t{4096}));
+    };
+
+    "ZMQ open returns the endpoint libzmq does not bind or connect"_test = [] {
+        zdetail::ZmqSocketTransport transport{zmq::socket_type::pull};
+        const auto                  refusedBind = transport.open("tcp://bad", true, 0, -1, false);
+        expect(fatal(!refusedBind.has_value()));
+        expect(refusedBind.error().message.starts_with("cannot bind 'tcp://bad': ")) << refusedBind.error().message;
+        const auto refusedConnect = transport.open("nowhere://bad", false, 0, -1, false);
+        expect(fatal(!refusedConnect.has_value()));
+        expect(refusedConnect.error().message.starts_with("cannot connect to 'nowhere://bad': ")) << refusedConnect.error().message;
+        transport.close();
     };
 
     "PUB drop_on_hwm selects the no-drop socket mode"_test = [] {
@@ -1958,73 +1968,46 @@ const suite ZmqBlocksTests = [] {
 
     "ZMQ honors timeout beyond poll slice"_test = [] {
         zdetail::ZmqSocketTransport transport{zmq::socket_type::pull};
-        transport.open(endpoint_for(46), true, 0, -1, false);
+        expect(transport.open(endpoint_for(46), true, 0, -1, false).has_value());
 
         const auto started = std::chrono::steady_clock::now();
-        expect(!transport.wait_readable(250));
+        expect(transport.wait_readable(250) == false);
         const auto elapsed = std::chrono::steady_clock::now() - started;
         expect(elapsed >= std::chrono::milliseconds{200});
         expect(elapsed < std::chrono::milliseconds{600});
     };
 
     "ZMQ codecs reject truncated buffers"_test = [] {
-        const auto tag_header = zdetail::serialize_tag_header(0, {});
+        const auto tag_header = zdetail::serialize_tag_header(0, {}).value();
         for (std::size_t size = 0; size < tag_header.size(); ++size) {
             std::uint64_t                            offset = 0;
             std::vector<zdetail::ZmqTagHeaderRecord> tags;
-            bool                                     threw = false;
-            try {
-                std::ignore = zdetail::parse_tag_header(tag_header.data(), size, offset, tags);
-            } catch (...) {
-                threw = true;
-            }
-            expect(threw);
+            expect(!zdetail::parse_tag_header(tag_header.data(), size, offset, tags).has_value()) << "tag header of" << size << "bytes";
         }
 
-        const auto pmt = legacy_pmt::serialize_to_legacy(gr::pmt::Value(std::uint32_t{0x12345678U}));
+        const auto pmt = legacy_pmt::serialize_to_legacy(gr::pmt::Value(std::uint32_t{0x12345678U})).value();
         for (std::size_t size = 0; size < pmt.size(); ++size) {
-            bool threw = false;
-            try {
-                std::ignore = legacy_pmt::deserialize_from_legacy(pmt.data(), size);
-            } catch (...) {
-                threw = true;
-            }
-            expect(threw);
+            expect(!legacy_pmt::deserialize_from_legacy(pmt.data(), size).has_value()) << "legacy PMT of" << size << "bytes";
         }
 
         const std::vector<std::uint8_t> huge_vector{0x0A, 0x04, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x00};
-        bool                            huge_threw = false;
-        try {
-            std::ignore = legacy_pmt::deserialize_from_legacy(huge_vector.data(), huge_vector.size());
-        } catch (...) {
-            huge_threw = true;
-        }
-        expect(huge_threw);
+        const auto                      huge = legacy_pmt::deserialize_from_legacy(huge_vector.data(), huge_vector.size());
+        expect(!huge.has_value() && huge.error().message == "Truncated legacy PMT uniform vector");
 
-        auto trailing = legacy_pmt::serialize_to_legacy(gr::pmt::Value(true));
+        auto trailing = legacy_pmt::serialize_to_legacy(gr::pmt::Value(true)).value();
         trailing.push_back(0);
-        bool trailing_threw = false;
-        try {
-            std::ignore = legacy_pmt::deserialize_from_legacy(trailing.data(), trailing.size());
-        } catch (...) {
-            trailing_threw = true;
-        }
-        expect(trailing_threw);
+        const auto trailing_decoded = legacy_pmt::deserialize_from_legacy(trailing.data(), trailing.size());
+        expect(!trailing_decoded.has_value() && trailing_decoded.error().message == "Trailing bytes in legacy PMT buffer");
 
-        bool long_string_threw = false;
-        try {
-            std::ignore = legacy_pmt::serialize_to_legacy(gr::pmt::Value(std::string(65536, 'x')));
-        } catch (...) {
-            long_string_threw = true;
-        }
-        expect(long_string_threw);
+        const auto long_string = legacy_pmt::serialize_to_legacy(gr::pmt::Value(std::string(65536, 'x')));
+        expect(!long_string.has_value() && long_string.error().message == "Legacy PMT symbol is too long");
     };
 
     "Legacy PMT pair chain decodes at the nesting bound and is refused past it"_test = [] {
         constexpr std::size_t bound   = legacy_pmt::kMaxNestingDepth;
         const auto            at      = legacy_pair_chain(bound);
-        const auto            decoded = legacy_pmt::deserialize_from_legacy(at.data(), at.size());
-        expect(legacy_pmt::serialize_to_legacy(decoded) == at);
+        const auto            decoded = legacy_pmt::deserialize_from_legacy(at.data(), at.size()).value();
+        expect(legacy_pmt::serialize_to_legacy(decoded).value() == at);
 
         const auto refusal = legacy_refusal(legacy_pair_chain(bound + 1UZ));
         expect(refusal.has_value()) << "a pair chain one past the bound decodes";
@@ -2037,8 +2020,8 @@ const suite ZmqBlocksTests = [] {
     "Legacy PMT list linked through the cdr is bounded by the nesting bound"_test = [] {
         constexpr std::size_t bound   = legacy_pmt::kMaxNestingDepth;
         const auto            at      = legacy_cdr_list(bound);
-        const auto            decoded = legacy_pmt::deserialize_from_legacy(at.data(), at.size());
-        expect(legacy_pmt::serialize_to_legacy(decoded) == at);
+        const auto            decoded = legacy_pmt::deserialize_from_legacy(at.data(), at.size()).value();
+        expect(legacy_pmt::serialize_to_legacy(decoded).value() == at);
 
         const auto refusal = legacy_refusal(legacy_cdr_list(bound + 1UZ));
         expect(refusal.has_value()) << "a list one element past the bound decodes";
@@ -2050,8 +2033,8 @@ const suite ZmqBlocksTests = [] {
     "Legacy PMT dict value is refused past the nesting bound"_test = [] {
         constexpr std::size_t bound   = legacy_pmt::kMaxNestingDepth;
         const auto            at      = legacy_dict_with_nested_value(bound - 1UZ);
-        const auto            decoded = legacy_pmt::deserialize_from_legacy(at.data(), at.size());
-        expect(legacy_pmt::serialize_to_legacy(decoded) == at);
+        const auto            decoded = legacy_pmt::deserialize_from_legacy(at.data(), at.size()).value();
+        expect(legacy_pmt::serialize_to_legacy(decoded).value() == at);
 
         const auto refusal = legacy_refusal(legacy_dict_with_nested_value(bound));
         expect(refusal.has_value()) << "a dict value one level past the bound decodes";
@@ -2063,14 +2046,14 @@ const suite ZmqBlocksTests = [] {
     "Legacy PMT flat dict adds no depth per entry"_test = [] {
         constexpr std::size_t bound = legacy_pmt::kMaxNestingDepth;
         const auto            small = legacy_flat_dict(bound + 1UZ);
-        expect(legacy_pmt::serialize_to_legacy(legacy_pmt::deserialize_from_legacy(small.data(), small.size())) == small);
+        expect(legacy_pmt::serialize_to_legacy(legacy_pmt::deserialize_from_legacy(small.data(), small.size()).value()).value() == small);
 
         for (const std::size_t entries : {bound + 1UZ, 17'576UZ, 100'000UZ}) {
             const auto bytes = legacy_flat_dict(entries);
             const auto child = legacy_decode_in_child(bytes);
             expect(child == ChildDecode::decoded) << entries << "dict entries";
             if (child == ChildDecode::decoded) {
-                const auto  decoded = legacy_pmt::deserialize_from_legacy(bytes.data(), bytes.size());
+                const auto  decoded = legacy_pmt::deserialize_from_legacy(bytes.data(), bytes.size()).value();
                 const auto* map     = decoded.get_if<gr::pmt::Value::Map>();
                 expect(map != nullptr && eq(map->size(), entries)) << entries << "dict entries";
             }
@@ -2106,15 +2089,100 @@ const suite ZmqBlocksTests = [] {
         std::vector<zdetail::ZmqTagHeaderRecord> pending;
         pending.push_back({0, gr::pmt::Value(std::string(65536, 'x')), gr::pmt::Value(1), gr::pmt::Value{}});
         const auto selected = zdetail::select_pending_tags(pending, 1);
-        bool       threw    = false;
-        try {
-            std::ignore = zdetail::serialize_tag_header(0, selected, gr::blocks::zeromq::PmtWireFormat::gr3);
-        } catch (...) {
-            threw = true;
-        }
-        expect(threw);
+        const auto header   = zdetail::serialize_tag_header(0, selected, gr::blocks::zeromq::PmtWireFormat::gr3);
+        expect(!header.has_value() && header.error().message == "Legacy PMT symbol is too long");
         expect(eq(pending.size(), static_cast<std::size_t>(1)));
         expect(eq(pending[0].offset, 0ULL));
+    };
+
+    "ZMQ codecs return the reason a message or a value is refused"_test = [] {
+        using gr::blocks::zeromq::PmtWireFormat;
+        auto reason = [](const auto& result) { return result.has_value() ? std::string{} : result.error().message; };
+        using Bytes = std::vector<std::uint8_t>;
+
+        const auto                               header = zdetail::serialize_tag_header(0, {}).value();
+        std::uint64_t                            offset = 0;
+        std::vector<zdetail::ZmqTagHeaderRecord> tags;
+        auto                                     bad_magic = header;
+        bad_magic[0] ^= 0xFFU;
+        expect(eq(reason(zdetail::parse_tag_header(bad_magic.data(), bad_magic.size(), offset, tags)), std::string("gr header magic does not match!")));
+        auto bad_version = header;
+        bad_version[2]   = 0x02U;
+        expect(eq(reason(zdetail::parse_tag_header(bad_version.data(), bad_version.size(), offset, tags)), std::string("gr header version too high!")));
+        expect(eq(reason(zdetail::parse_tag_header(header.data(), header.size() - 1UZ, offset, tags)), std::string("incoming zmq msg too small to hold gr tag header!")));
+        auto bad_count = header;
+        bad_count[11]  = 0x01U; // one tag announced, no record follows
+        expect(eq(reason(zdetail::parse_tag_header(bad_count.data(), bad_count.size(), offset, tags)), std::string("Malformed GR tag header tag count")));
+        const std::uint8_t  one_byte = 0;
+        const std::uint8_t* cursor   = &one_byte;
+        expect(eq(reason(zdetail::read_native<std::uint16_t>(cursor, cursor + 1)), std::string("Truncated GR tag header")));
+
+        const std::vector<zdetail::ZmqTagHeaderRecord> long_key{{0, gr::pmt::Value(std::string(65536, 'x')), gr::pmt::Value(1), gr::pmt::Value{}}};
+        expect(eq(reason(zdetail::message_tag_header(long_key, 0, PmtWireFormat::gr3)), std::string("Legacy PMT symbol is too long")));
+        expect(eq(reason(zdetail::serialize_pmt(gr::pmt::Value(std::string(65536, 'x')), PmtWireFormat::gr3)), std::string("Legacy PMT symbol is too long")));
+
+        const Bytes short_length{0, 0};
+        const auto* short_cursor = short_length.data();
+        expect(eq(reason(zdetail::deserialize_pmt(short_cursor, short_length.data() + short_length.size(), PmtWireFormat::gr4_yaml_v1)), std::string("truncated GR4 YAML v1 PMT length")));
+        expect(eq(reason(zdetail::deserialize_pmt(short_length.data(), short_length.size(), PmtWireFormat::gr4_yaml_v1)), std::string("truncated GR4 YAML v1 PMT payload")));
+        const Bytes short_payload{0, 0, 0, 4, 'x'};
+        expect(eq(reason(zdetail::deserialize_pmt(short_payload.data(), short_payload.size(), PmtWireFormat::gr4_yaml_v1)), std::string("truncated GR4 YAML v1 PMT payload")));
+        auto framed = [](std::string_view yaml) {
+            Bytes bytes{0, 0, 0, static_cast<std::uint8_t>(yaml.size())};
+            bytes.insert(bytes.end(), yaml.begin(), yaml.end());
+            return bytes;
+        };
+        const auto bad_yaml = framed("value: [1, 2");
+        expect(eq(reason(zdetail::deserialize_pmt(bad_yaml.data(), bad_yaml.size(), PmtWireFormat::gr4_yaml_v1)), std::string("invalid GR4 YAML v1 PMT payload")));
+        const auto other_key = framed("other: 1\n");
+        expect(eq(reason(zdetail::deserialize_pmt(other_key.data(), other_key.size(), PmtWireFormat::gr4_yaml_v1)), std::string("invalid GR4 YAML v1 PMT envelope")));
+        auto trailing = zdetail::serialize_pmt(gr::pmt::Value(1), PmtWireFormat::gr4_yaml_v1).value();
+        trailing.push_back(0);
+        expect(eq(reason(zdetail::deserialize_pmt(trailing.data(), trailing.size(), PmtWireFormat::gr4_yaml_v1)), std::string("trailing bytes after GR4 YAML v1 PMT payload")));
+
+        auto legacy = [&](const Bytes& bytes) { return reason(legacy_pmt::deserialize_from_legacy(bytes.data(), bytes.size())); };
+        expect(eq(reason(legacy_pmt::deserialize_from_legacy(nullptr, 0UZ)), std::string("Empty legacy PMT buffer")));
+        const Bytes empty;
+        const auto* empty_cursor = empty.data();
+        expect(eq(reason(legacy_pmt::deserialize_from_legacy(empty_cursor, empty.data())), std::string("Empty legacy PMT buffer")));
+        expect(eq(legacy(Bytes{0x02U, 0x00U}), std::string("Truncated legacy PMT buffer (u16)")));
+        expect(eq(legacy(Bytes{0x02U, 0x00U, 0x05U, 'a'}), std::string("Truncated legacy PMT symbol")));
+        expect(eq(legacy(Bytes{0x03U, 0x00U}), std::string("Truncated legacy PMT buffer (u32)")));
+        expect(eq(legacy(Bytes{0x0BU, 0x00U}), std::string("Truncated legacy PMT buffer (u64)")));
+        expect(eq(legacy(Bytes{0x04U}), std::string("Truncated legacy PMT buffer (u64)")));
+        expect(eq(legacy(Bytes{0x05U, 0x00U}), std::string("Truncated legacy PMT buffer (u64)")));
+        expect(eq(legacy(Bytes{0x0AU}), std::string("Truncated legacy PMT uniform vector")));
+        expect(eq(legacy(Bytes{0x0AU, 0x08U, 0x00U, 0x00U, 0x00U, 0x01U}), std::string("Truncated legacy PMT uniform vector padding")));
+        expect(eq(legacy(Bytes{0x0AU, 0x08U, 0x00U, 0x00U, 0x00U, 0x01U, 0x02U, 0x00U}), std::string("Truncated legacy PMT uniform vector padding")));
+        expect(eq(legacy(Bytes{0x0AU, 0x7FU, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U}), std::string("Unsupported or unknown legacy PMT uniform vector tag")));
+        expect(eq(legacy(Bytes{0x0CU, 0x00U, 0x00U, 0x00U, 0x05U, 0x06U}), std::string("Truncated legacy PMT tuple")));
+        expect(eq(legacy(Bytes{0x08U}), std::string("Unsupported or unknown legacy PMT tag")));
+        expect(eq(legacy(Bytes{0x09U}), std::string("Truncated legacy PMT buffer (dict)")));
+        expect(eq(legacy(Bytes{0x09U, 0x02U}), std::string("Malformed legacy PMT dict (missing pair tag)")));
+        expect(eq(legacy(Bytes{0x09U, 0x07U, 0x03U, 0x00U, 0x00U, 0x00U, 0x01U, 0x06U, 0x06U}), std::string("Legacy PMT dict key is not a string")));
+        expect(eq(legacy(Bytes{0x09U, 0x07U, 0x02U, 0x00U, 0x01U, 'k', 0x06U}), std::string("Truncated legacy PMT buffer (dict tail)")));
+        expect(eq(legacy(Bytes{0x09U, 0x07U, 0x02U, 0x00U, 0x01U, 'k', 0x06U, 0x03U}), std::string("Malformed legacy PMT dict tail")));
+
+        const std::string   long_symbol(65536, 'x');
+        gr::pmt::Value::Map long_key_map{std::pmr::get_default_resource()};
+        long_key_map.emplace(std::pmr::string(long_symbol, std::pmr::get_default_resource()), gr::pmt::Value(1));
+        expect(eq(reason(legacy_pmt::serialize_to_legacy(gr::pmt::Value(std::move(long_key_map)))), std::string("Legacy PMT symbol is too long")));
+        gr::pmt::Value::Map long_value_map{std::pmr::get_default_resource()};
+        long_value_map.emplace("key", gr::pmt::Value(long_symbol));
+        expect(eq(reason(legacy_pmt::serialize_to_legacy(gr::pmt::Value(std::move(long_value_map)))), std::string("Legacy PMT symbol is too long")));
+        for (const std::size_t size : {2UZ, 3UZ}) { // a pair and a tuple
+            std::vector<gr::pmt::Value> elements(size, gr::pmt::Value(1));
+            elements.back() = gr::pmt::Value(long_symbol);
+            expect(eq(reason(legacy_pmt::serialize_to_legacy(gr::pmt::Value(gr::Tensor<gr::pmt::Value>(std::move(elements))))), std::string("Legacy PMT symbol is too long"))) << size << "elements";
+        }
+        expect(eq(reason(legacy_pmt::serialize_to_legacy(gr::pmt::Value(gr::Tensor<bool>({2UZ})))), std::string("Unsupported tensor type for legacy PMT serialization")));
+
+        expect(eq(reason(zdetail::ZmqSocketTransport::require_multiple_of(5UZ, 4UZ, "ZMQ scalar payload")), std::string("ZMQ scalar payload: incoming message size is not a multiple of the item size")));
+        zmq::message_t              odd_size(5UZ);
+        zdetail::ZmqReceiveCounters counters;
+        expect(eq(reason(zdetail::decode_message<float>(odd_size, false, PmtWireFormat::gr4_yaml_v1)), std::string("ZMQ scalar payload: incoming message size is not a multiple of the item size")));
+        expect(!zdetail::decode_frame<std::vector<float>>(odd_size, false, PmtWireFormat::gr4_yaml_v1, counters).has_value());
+        expect(eq(counters.snapshot().refused_messages, std::uint64_t{1}));
     };
 
     "Rep sink honors smaller and equal request counts"_test = [] {
@@ -2217,7 +2285,7 @@ const suite ZmqBlocksTests = [] {
             for (std::size_t i = 0; i < replies.size(); ++i) {
                 std::uint64_t                            header_offset = 0;
                 std::vector<zdetail::ZmqTagHeaderRecord> tags;
-                const auto                               consumed = zdetail::parse_tag_header(replies[i].data(), replies[i].size(), header_offset, tags);
+                const auto                               consumed = zdetail::parse_tag_header(replies[i].data(), replies[i].size(), header_offset, tags).value();
                 expect(eq(header_offset, 0ULL));
                 expect(tags.empty());
                 expect(eq(replies[i].size() - consumed, i == 0 ? static_cast<std::size_t>(0) : sizeof(T)));
@@ -2273,7 +2341,7 @@ const suite ZmqBlocksTests = [] {
         const auto replies = client.get();
         expect(eq(replies.size(), static_cast<std::size_t>(1)));
         if (replies.size() == 1) {
-            expect(replies[0] == zdetail::serialize_pmt(gr::pmt::Value{}, gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1));
+            expect(replies[0] == zdetail::serialize_pmt(gr::pmt::Value{}, gr::blocks::zeromq::PmtWireFormat::gr4_yaml_v1).value());
         }
     };
 
@@ -2332,7 +2400,7 @@ const suite ZmqBlocksTests = [] {
         expect(eq(replies.size(), fixtures.size()));
         if (replies.size() == fixtures.size()) {
             for (std::size_t i = 0; i < fixtures.size(); ++i) {
-                expect(replies[i] == legacy_pmt::serialize_to_legacy(fixtures[i]));
+                expect(replies[i] == legacy_pmt::serialize_to_legacy(fixtures[i]).value());
             }
         }
     };
@@ -2344,7 +2412,7 @@ const suite ZmqBlocksTests = [] {
         std::vector<std::vector<std::uint8_t>> payloads;
         payloads.reserve(fixtures.size());
         for (const auto& fixture : fixtures) {
-            payloads.push_back(legacy_pmt::serialize_to_legacy(fixture));
+            payloads.push_back(legacy_pmt::serialize_to_legacy(fixture).value());
         }
 
         auto& source = fg.emplaceBlock<gr::blocks::zeromq::ZmqReqSource<gr::pmt::Value>>(make_props({
@@ -2367,7 +2435,7 @@ const suite ZmqBlocksTests = [] {
         expect(eq(sink.received.size(), fixtures.size()));
         if (sink.received.size() == fixtures.size()) {
             for (std::size_t i = 0; i < fixtures.size(); ++i) {
-                expect(legacy_pmt::serialize_to_legacy(sink.received[i]) == legacy_pmt::serialize_to_legacy(fixtures[i]));
+                expect(legacy_pmt::serialize_to_legacy(sink.received[i]).value() == legacy_pmt::serialize_to_legacy(fixtures[i]).value());
             }
         }
 
@@ -2394,7 +2462,7 @@ const suite ZmqBlocksTests = [] {
 
         expect(fg.connect<"out", "in">(source, pub).has_value());
 
-        const auto expected = legacy_pmt::serialize_to_legacy(source.settings.values.front());
+        const auto expected = legacy_pmt::serialize_to_legacy(source.settings.values.front()).value();
 
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multi_threaded> sched;
         expect(sched.exchange(std::move(fg)).has_value());
@@ -2428,7 +2496,7 @@ const suite ZmqBlocksTests = [] {
 
         expect(fg.connect<"out", "in">(sub, sink).has_value());
 
-        auto payload = legacy_pmt::serialize_to_legacy(gr::pmt::Value(gr::Tensor<float>(gr::data_from, std::vector<float>{1.f, 2.f, 3.f, 4.f})));
+        auto payload = legacy_pmt::serialize_to_legacy(gr::pmt::Value(gr::Tensor<float>(gr::data_from, std::vector<float>{1.f, 2.f, 3.f, 4.f}))).value();
         auto sender  = spawn_pub_sender(TestEndpoint::bound_by(sub), key, std::move(payload));
 
         gr::scheduler::Simple<gr::scheduler::ExecutionPolicy::multi_threaded> sched;
@@ -2447,7 +2515,7 @@ const suite ZmqBlocksTests = [] {
         if (messages.size() == 1) {
             std::uint64_t                            header_offset = 0;
             std::vector<zdetail::ZmqTagHeaderRecord> tags;
-            const auto                               consumed = zdetail::parse_tag_header(messages[0].data(), messages[0].size(), header_offset, tags);
+            const auto                               consumed = zdetail::parse_tag_header(messages[0].data(), messages[0].size(), header_offset, tags).value();
             expect(eq(header_offset, 0ULL));
             expect(eq(tags.size(), static_cast<std::size_t>(1)));
             if (tags.size() == 1) {
@@ -2470,7 +2538,7 @@ const suite ZmqBlocksTests = [] {
         if (messages.size() == 1) {
             std::uint64_t                            header_offset = 0;
             std::vector<zdetail::ZmqTagHeaderRecord> tags;
-            const auto                               consumed = zdetail::parse_tag_header(messages[0].data(), messages[0].size(), header_offset, tags);
+            const auto                               consumed = zdetail::parse_tag_header(messages[0].data(), messages[0].size(), header_offset, tags).value();
             expect(eq(tags.size(), static_cast<std::size_t>(1)));
             expect(neq(consumed % alignof(float), 0UZ)) << "the payload offset must not be a multiple of the item size";
             const auto payload_size = messages[0].size() - consumed;
@@ -2508,7 +2576,7 @@ const suite ZmqBlocksTests = [] {
         if (messages.size() == 1) {
             std::uint64_t                            header_offset = 0;
             std::vector<zdetail::ZmqTagHeaderRecord> tags;
-            const auto                               consumed = zdetail::parse_tag_header(messages[0].data(), messages[0].size(), header_offset, tags);
+            const auto                               consumed = zdetail::parse_tag_header(messages[0].data(), messages[0].size(), header_offset, tags).value();
             expect(eq(header_offset, 0ULL));
             expect(eq(tags.size(), static_cast<std::size_t>(2)));
             if (tags.size() == 2) {
@@ -2543,7 +2611,7 @@ const suite ZmqBlocksTests = [] {
             {0, gr::pmt::Value("alpha"), gr::pmt::Value(int32_t{11}), gr::pmt::Value("src-a")},
             {2, gr::pmt::Value("beta"), gr::pmt::Value(int32_t{22}), gr::pmt::Value("src-b")},
         };
-        auto                      header  = zdetail::serialize_tag_header(0, tags);
+        auto                      header  = zdetail::serialize_tag_header(0, tags).value();
         auto                      payload = to_bytes(std::vector<float>{1.f, 2.f, 3.f, 4.f});
         std::vector<std::uint8_t> message;
         message.reserve(header.size() + payload.size());
@@ -2589,7 +2657,7 @@ const suite ZmqBlocksTests = [] {
             {0, gr::pmt::Value("alpha"), gr::pmt::Value(int32_t{11}), gr::pmt::Value("src-a")},
             {0, gr::pmt::Value("beta"), gr::pmt::Value(int32_t{22}), gr::pmt::Value("src-b")},
         };
-        auto                      header  = zdetail::serialize_tag_header(0, tags);
+        auto                      header  = zdetail::serialize_tag_header(0, tags).value();
         auto                      payload = to_bytes(std::vector<float>{1.f});
         std::vector<std::uint8_t> message;
         message.reserve(header.size() + payload.size());
@@ -2647,7 +2715,7 @@ const suite ZmqBlocksTests = [] {
                 expect(eq(std::string_view(reinterpret_cast<const char*>(frames[0].data()), frames[0].size()), key));
                 std::uint64_t                            header_offset = 0;
                 std::vector<zdetail::ZmqTagHeaderRecord> tags;
-                const auto                               consumed = zdetail::parse_tag_header(frames[1].data(), frames[1].size(), header_offset, tags);
+                const auto                               consumed = zdetail::parse_tag_header(frames[1].data(), frames[1].size(), header_offset, tags).value();
                 expect(eq(header_offset, 0ULL));
                 expect(eq(tags.size(), static_cast<std::size_t>(1)));
                 if (tags.size() == 1) {
@@ -2683,7 +2751,7 @@ const suite ZmqBlocksTests = [] {
             {0, gr::pmt::Value("alpha"), gr::pmt::Value(int32_t{11}), gr::pmt::Value("src-a")},
             {3, gr::pmt::Value("beta"), gr::pmt::Value(int32_t{22}), gr::pmt::Value("src-b")},
         };
-        auto                      header  = zdetail::serialize_tag_header(0, tags);
+        auto                      header  = zdetail::serialize_tag_header(0, tags).value();
         auto                      payload = to_bytes(std::vector<float>{1.f, 2.f, 3.f, 4.f});
         std::vector<std::uint8_t> message;
         message.reserve(header.size() + payload.size());
@@ -2737,7 +2805,7 @@ const suite ZmqBlocksTests = [] {
         if (replies.size() == 1) {
             std::uint64_t                            header_offset = 0;
             std::vector<zdetail::ZmqTagHeaderRecord> tags;
-            const auto                               consumed = zdetail::parse_tag_header(replies[0].data(), replies[0].size(), header_offset, tags);
+            const auto                               consumed = zdetail::parse_tag_header(replies[0].data(), replies[0].size(), header_offset, tags).value();
             expect(eq(header_offset, 0ULL));
             expect(eq(tags.size(), static_cast<std::size_t>(1)));
             if (tags.size() == 1) {
@@ -2769,7 +2837,7 @@ const suite ZmqBlocksTests = [] {
             {0, gr::pmt::Value("alpha"), gr::pmt::Value(int32_t{11}), gr::pmt::Value("src-a")},
             {2, gr::pmt::Value("beta"), gr::pmt::Value(int32_t{22}), gr::pmt::Value("src-b")},
         };
-        auto                      header  = zdetail::serialize_tag_header(0, tags);
+        auto                      header  = zdetail::serialize_tag_header(0, tags).value();
         auto                      payload = to_bytes(std::vector<float>{1.f, 2.f, 3.f, 4.f});
         std::vector<std::uint8_t> message;
         message.reserve(header.size() + payload.size());
@@ -3000,7 +3068,7 @@ const suite ZmqBlocksTests = [] {
     "Runtime deadline is shared by REQ writable and readable waits"_test = [] {
         const auto                  endpoint = endpoint_for(65);
         zdetail::ZmqSocketTransport transport{zmq::socket_type::req};
-        transport.open(endpoint, true, 0, -1, false);
+        expect(transport.open(endpoint, true, 0, -1, false).has_value());
         const auto                        resolved_endpoint = transport.last_endpoint();
         auto                              peer              = std::async(std::launch::async, [resolved_endpoint] {
             std::this_thread::sleep_for(100ms);
