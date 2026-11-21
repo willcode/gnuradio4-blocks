@@ -39,6 +39,7 @@ struct PollerConfig {
     std::chrono::nanoseconds backpressureTimeout = std::chrono::milliseconds{100};
     std::size_t              minRequiredSamples  = 1UZ;                                     // Minimum number of samples required before `process` call. Higher values optimize throughput by reducing frequent small `process` calls.
     std::size_t              maxRequiredSamples  = std::numeric_limits<std::size_t>::max(); // Maximum number of samples that can be processed in a single `process` call. Lower values optimize latency by allowing faster processing of small batches.
+    std::size_t              dataSetDepth        = 1024UZ;                                  // Only used by the DataSet pollers: the number of DataSets a poller holds for its consumer before the overflow policy acts. At least 1: a poller getter throws gr::exception for 0.
 
     std::size_t preSamples  = 100; // Only used in trigger mode. Number of samples to keep before a trigger.
     std::size_t postSamples = 100; // Only used in trigger mode. Number of samples to keep after a trigger.
@@ -73,9 +74,8 @@ static_assert(DataSinkOrDataSetSinkLike<DataSink<float>>);
 static_assert(DataSinkOrDataSetSinkLike<DataSetSink<float>>);
 
 namespace detail {
-constexpr std::size_t data_sink_buffer_size          = 65536;
-constexpr std::size_t data_sink_tag_buffer_size      = 1024;
-constexpr std::size_t data_sink_data_set_buffer_size = 1024;
+constexpr std::size_t data_sink_buffer_size     = 65536;
+constexpr std::size_t data_sink_tag_buffer_size = 1024;
 
 inline std::size_t calculateNSamplesToProcess(std::size_t available, std::size_t requested, std::size_t minRequired, std::size_t maxRequired) {
     const std::size_t clampRequested = std::clamp(requested, minRequired, maxRequired);
@@ -189,7 +189,7 @@ struct StreamingPoller {
 
 template<typename T>
 struct DataSetPoller {
-    gr::CircularBuffer<DataSet<T>> buffer    = gr::CircularBuffer<DataSet<T>>(detail::data_sink_data_set_buffer_size);
+    gr::CircularBuffer<DataSet<T>> buffer;
     decltype(buffer.new_reader())  reader    = buffer.new_reader();
     decltype(buffer.new_writer())  writer    = buffer.new_writer();
     std::atomic<bool>              finished  = false;
@@ -197,9 +197,14 @@ struct DataSetPoller {
     std::size_t                    minRequiredSamples; // the number of samples (DataSets) to process must be in a range [minRequiredSamples, maxRequiredSamples]
     std::size_t                    maxRequiredSamples;
 
-    DataSetPoller(std::size_t minRequiredSamples_, std::size_t maxRequiredSamples_) : minRequiredSamples(minRequiredSamples_), maxRequiredSamples(maxRequiredSamples_) {
+    // `depth` is the number of DataSets the poller holds. The buffer is sized max(1, depth) because members are built
+    // before the body; the body throws for 0.
+    DataSetPoller(std::size_t minRequiredSamples_, std::size_t maxRequiredSamples_, std::size_t depth) : buffer(std::max(1UZ, depth)), minRequiredSamples(minRequiredSamples_), maxRequiredSamples(maxRequiredSamples_) {
         if (minRequiredSamples > maxRequiredSamples) {
             throw gr::exception(std::format("Failed to create DataSetPoller: minRequiredSamples ({}) > maxRequiredSamples ({})", minRequiredSamples, maxRequiredSamples));
+        }
+        if (depth == 0UZ) {
+            throw gr::exception("Failed to create DataSetPoller: a depth of 0 holds no DataSet");
         }
     }
 
@@ -681,7 +686,7 @@ public:
     std::shared_ptr<DataSetPoller<T>> getTriggerPoller(TMatcher&& matcher, PollerConfig config = {}) {
         const auto      backpressure     = detail::BackpressureMode{config.overflowPolicy, config.backpressureTimeout, &_stop_requested};
         const auto      withBackpressure = config.overflowPolicy != OverflowPolicy::Drop;
-        auto            handler          = std::make_shared<DataSetPoller<T>>(config.minRequiredSamples, config.maxRequiredSamples);
+        auto            handler          = std::make_shared<DataSetPoller<T>>(config.minRequiredSamples, config.maxRequiredSamples, config.dataSetDepth);
         std::lock_guard lg(_listener_mutex);
         handler->finished = _listeners_finished;
         addListener(std::make_unique<TriggerListener<TMatcher>>(std::forward<TMatcher>(matcher), handler, config.preSamples, config.postSamples, backpressure), withBackpressure);
@@ -694,7 +699,7 @@ public:
         std::lock_guard lg(_listener_mutex);
         const auto      backpressure     = detail::BackpressureMode{config.overflowPolicy, config.backpressureTimeout, &_stop_requested};
         const auto      withBackpressure = config.overflowPolicy != OverflowPolicy::Drop;
-        auto            handler          = std::make_shared<DataSetPoller<T>>(config.minRequiredSamples, config.maxRequiredSamples);
+        auto            handler          = std::make_shared<DataSetPoller<T>>(config.minRequiredSamples, config.maxRequiredSamples, config.dataSetDepth);
         addListener(std::make_unique<MultiplexedListener<TMatcher>>(std::forward<TMatcher>(matcher), config.maximumWindowSize, handler, backpressure), withBackpressure);
         return handler;
     }
@@ -703,7 +708,7 @@ public:
     std::shared_ptr<DataSetPoller<T>> getSnapshotPoller(TMatcher&& matcher, PollerConfig config = {}) {
         const auto      backpressure     = detail::BackpressureMode{config.overflowPolicy, config.backpressureTimeout, &_stop_requested};
         const auto      withBackpressure = config.overflowPolicy != OverflowPolicy::Drop;
-        auto            handler          = std::make_shared<DataSetPoller<T>>(config.minRequiredSamples, config.maxRequiredSamples);
+        auto            handler          = std::make_shared<DataSetPoller<T>>(config.minRequiredSamples, config.maxRequiredSamples, config.dataSetDepth);
         std::lock_guard lg(_listener_mutex);
         addListener(std::make_unique<SnapshotListener<TMatcher>>(std::forward<TMatcher>(matcher), config.delay, handler, backpressure), withBackpressure);
         return handler;
@@ -1253,7 +1258,7 @@ public:
     std::shared_ptr<DataSetPoller<T>> getPoller(M&& matcher, PollerConfig config = {}) {
         const auto      backpressure     = detail::BackpressureMode{config.overflowPolicy, config.backpressureTimeout, &_stop_requested};
         const auto      withBackpressure = config.overflowPolicy != OverflowPolicy::Drop;
-        auto            handler          = std::make_shared<DataSetPoller<T>>(config.minRequiredSamples, config.maxRequiredSamples);
+        auto            handler          = std::make_shared<DataSetPoller<T>>(config.minRequiredSamples, config.maxRequiredSamples, config.dataSetDepth);
         std::lock_guard lg(_listener_mutex);
         handler->finished = _listeners_finished;
         addListener(std::make_unique<Listener<gr::meta::null_type, M>>(std::forward<M>(matcher), handler, backpressure), withBackpressure);
