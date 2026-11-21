@@ -1083,7 +1083,7 @@ gr_add_failing_graph_test(
 gr_add_failing_graph_test(
   graph_digital_refused_scrambler_monitor_disabled
   graphs/scrambler-settings.yaml
-  "refuses its settings: setting the forced-transition group: gr::digital::configureMonitor: monitorDelays describes a disabled mechanism when forceAfter is zero, got '1,2'"
+  "refuses its settings: monitor_delays: gr::digital::configureMonitor: monitorDelays describes a disabled mechanism when forceAfter is zero, got '1,2'"
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrDigitalBlocksShared>
   SET
@@ -1091,7 +1091,7 @@ gr_add_failing_graph_test(
 gr_add_failing_graph_test(
   graph_digital_refused_scrambler_monitor_missing
   graphs/scrambler-settings.yaml
-  "refuses its settings: setting the forced-transition group: gr::digital::tapsFromDelayList: must be a comma-separated list of delays, got ''"
+  "refuses its settings: monitor_delays: gr::digital::tapsFromDelayList: must be a comma-separated list of delays, got ''"
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrDigitalBlocksShared>
   SET
@@ -1099,7 +1099,7 @@ gr_add_failing_graph_test(
 gr_add_failing_graph_test(
   graph_digital_refused_scrambler_force_one
   graphs/scrambler-settings.yaml
-  "refuses its settings: setting the forced-transition group: gr::digital::configureMonitor: forceAfter must be zero or in .2, 4096., got 1"
+  "refuses its settings: force_transition_after: gr::digital::configureMonitor: forceAfter must be zero or in .2, 4096., got 1"
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrDigitalBlocksShared>
   SET
@@ -1108,7 +1108,7 @@ gr_add_failing_graph_test(
 gr_add_failing_graph_test(
   graph_digital_refused_scrambler_monitor_three
   graphs/scrambler-settings.yaml
-  "refuses its settings: setting the forced-transition group: gr::digital::configureMonitor: monitorDelays must name exactly two distinct delays, got '1,2,3'"
+  "refuses its settings: monitor_delays: gr::digital::configureMonitor: monitorDelays must name exactly two distinct delays, got '1,2,3'"
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrDigitalBlocksShared>
   SET
@@ -1117,7 +1117,7 @@ gr_add_failing_graph_test(
 gr_add_failing_graph_test(
   graph_digital_refused_scrambler_monitor_one
   graphs/scrambler-settings.yaml
-  "refuses its settings: setting the forced-transition group: gr::digital::configureMonitor: monitorDelays must name exactly two distinct delays, got '2'"
+  "refuses its settings: monitor_delays: gr::digital::configureMonitor: monitorDelays must name exactly two distinct delays, got '2'"
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrDigitalBlocksShared>
   SET

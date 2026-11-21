@@ -14,8 +14,9 @@ struct DefaultChartConfig {
     gr::graphs::ResetChartView reset_view   = gr::graphs::ResetChartView::KEEP;
 };
 
+/// @brief Draws @p dataSet, all signals or the one at @p signalIndex; draws nothing for a DataSet without signal values, axis values or signal ranges, and returns an error for an inconsistent one or one the chart refuses.
 template<DataSetLike TDataSet>
-[[maybe_unused]] bool draw(const TDataSet& dataSet, const DefaultChartConfig config = {}, std::size_t signalIndex = std::numeric_limits<std::size_t>::max(), std::source_location location = std::source_location::current()) {
+[[nodiscard]] std::expected<void, gr::Error> draw(const TDataSet& dataSet, const DefaultChartConfig config = {}, std::size_t signalIndex = std::numeric_limits<std::size_t>::max(), std::source_location location = std::source_location::current()) {
     using TValueType          = typename TDataSet::value_type;
     const bool plotAllSignals = signalIndex == std::numeric_limits<std::size_t>::max() || signalIndex >= dataSet.size();
 
@@ -23,12 +24,12 @@ template<DataSetLike TDataSet>
         || dataSet.axis_values.empty() || dataSet.axis_values[0].empty() // empty axis definition
         || dataSet.signal_ranges.empty()                                 // empty min/max definition
     ) {
-        return false;
+        return {};
     }
 
     std::expected<void, gr::Error> dsCheck = dataset::checkConsistency(dataSet);
     if (!dsCheck) {
-        throw gr::exception(std::format("draw(const DataSet&, ...) - DataSet is not consistent - Error:\n{}", dsCheck.error().message), location);
+        return std::unexpected(gr::Error(std::format("draw(const DataSet&, ...) - DataSet is not consistent - Error:\n{}", dsCheck.error().message), location));
     }
 
     if (config.reset_view == gr::graphs::ResetChartView::RESET) {
@@ -77,7 +78,9 @@ template<DataSetLike TDataSet>
 
     if (plotAllSignals) {
         for (std::size_t i = 0UZ; i < dataSet.size(); i++) {
-            chart.draw<>(dataSet.axisValues(0UZ), dataSet.signalValues(i), dataSet.signalName(i));
+            if (auto drawn = chart.draw<>(dataSet.axisValues(0UZ), dataSet.signalValues(i), dataSet.signalName(i)); !drawn) {
+                return std::unexpected(drawn.error());
+            }
 
             if (!dataSet.timing_events.empty() && !dataSet.timing_events[i].empty()) {
                 std::vector<TValueType> tagVector(dataSet.signal_values.size());
@@ -93,16 +96,21 @@ template<DataSetLike TDataSet>
                     tagVector[static_cast<std::size_t>(index)] = dataSet.signal_values[static_cast<std::size_t>(index)];
                 }
 
-                chart.draw<gr::graphs::Style::Marker>(dataSet.axisValues(0UZ), tagVector, "Tags");
+                if (auto drawn = chart.draw<gr::graphs::Style::Marker>(dataSet.axisValues(0UZ), tagVector, "Tags"); !drawn) {
+                    return std::unexpected(drawn.error());
+                }
             }
         }
     } else { // plot single signal
-        chart.draw<>(dataSet.axisValues(0UZ), dataSet.signalValues(signalIndex), dataSet.signalName(signalIndex));
+        if (auto drawn = chart.draw<>(dataSet.axisValues(0UZ), dataSet.signalValues(signalIndex), dataSet.signalName(signalIndex)); !drawn) {
+            return std::unexpected(drawn.error());
+        }
     }
 
-    chart.draw();
-
-    return true;
+    if (auto rendered = chart.draw(); !rendered) {
+        return std::unexpected(rendered.error());
+    }
+    return {};
 }
 
 struct MountainRangeConfig {
@@ -123,10 +131,10 @@ struct MountainRangeConfig {
  * @param dataSet The DataSet to visualize
  * @param config Mountain range configuration (offsets, colors, chart size)
  * @param location Source location for error reporting
- * @return true if drawing succeeded, false otherwise
+ * @return true if drawing succeeded, false for a DataSet without signal values, axis values or signal ranges, an error for an inconsistent one or one the chart refuses
  */
 template<DataSetLike TDataSet>
-[[maybe_unused]] bool drawMountainRange(const TDataSet& dataSet, const MountainRangeConfig& config = {}, std::source_location location = std::source_location::current()) {
+[[nodiscard]] std::expected<bool, gr::Error> drawMountainRange(const TDataSet& dataSet, const MountainRangeConfig& config = {}, std::source_location location = std::source_location::current()) {
     using TValueType = typename TDataSet::value_type;
 
     if (dataSet.signal_values.empty()                                    // check for empty data
@@ -138,7 +146,7 @@ template<DataSetLike TDataSet>
 
     std::expected<void, gr::Error> dsCheck = dataset::checkConsistency(dataSet);
     if (!dsCheck) {
-        throw gr::exception(std::format("drawMountainRange(const DataSet&, ...) - DataSet is not consistent - Error:\n{}", dsCheck.error().message), location);
+        return std::unexpected(gr::Error(std::format("drawMountainRange(const DataSet&, ...) - DataSet is not consistent - Error:\n{}", dsCheck.error().message), location));
     }
 
     if (config.reset_view == gr::graphs::ResetChartView::RESET) {
@@ -189,9 +197,12 @@ template<DataSetLike TDataSet>
         baseLabel = "trace";
     }
 
-    chart.drawMountainRange(dataSet.axisValues(0UZ), traces, baseLabel, config.x_offset_chars, config.y_offset_chars, config.color_index);
-    chart.draw();
-
+    if (auto drawn = chart.drawMountainRange(dataSet.axisValues(0UZ), traces, baseLabel, config.x_offset_chars, config.y_offset_chars, config.color_index); !drawn) {
+        return std::unexpected(drawn.error());
+    }
+    if (auto rendered = chart.draw(); !rendered) {
+        return std::unexpected(rendered.error());
+    }
     return true;
 }
 
@@ -203,10 +214,10 @@ template<DataSetLike TDataSet>
  * @param dataSets Vector of DataSets to visualize
  * @param config Mountain range configuration
  * @param location Source location for error reporting
- * @return true if drawing succeeded, false otherwise
+ * @return true if drawing succeeded, false for no DataSet or an empty first one, an error for one the chart refuses
  */
 template<DataSetLike TDataSet>
-[[maybe_unused]] bool drawMountainRange(const std::vector<TDataSet>& dataSets, const MountainRangeConfig& config = {}, [[maybe_unused]] std::source_location location = std::source_location::current()) {
+[[nodiscard]] std::expected<bool, gr::Error> drawMountainRange(const std::vector<TDataSet>& dataSets, const MountainRangeConfig& config = {}, [[maybe_unused]] std::source_location location = std::source_location::current()) {
     using TValueType = typename TDataSet::value_type;
 
     if (dataSets.empty()) {
@@ -255,14 +266,18 @@ template<DataSetLike TDataSet>
         traceData.emplace_back(ds.signalValues(0UZ).begin(), ds.signalValues(0UZ).end());
     }
 
-    chart.drawMountainRange(refDataSet.axisValues(0UZ), traceData, "trace", config.x_offset_chars, config.y_offset_chars, config.color_index);
-    chart.draw();
-
+    if (auto drawn = chart.drawMountainRange(refDataSet.axisValues(0UZ), traceData, "trace", config.x_offset_chars, config.y_offset_chars, config.color_index); !drawn) {
+        return std::unexpected(drawn.error());
+    }
+    if (auto rendered = chart.draw(); !rendered) {
+        return std::unexpected(rendered.error());
+    }
     return true;
 }
 
+/// @brief One DataSet holding the single signal of each argument; an argument with other axis values or not one signal is an error.
 template<typename T, typename... TDataSets>
-DataSet<T> merge(const DataSet<T>& first, const TDataSets&... others) {
+[[nodiscard]] std::expected<DataSet<T>, gr::Error> merge(const DataSet<T>& first, const TDataSets&... others) {
     DataSet<T> mergedDataSet;
 
     mergedDataSet.timestamp   = first.timestamp;
@@ -280,12 +295,12 @@ DataSet<T> merge(const DataSet<T>& first, const TDataSets&... others) {
     mergedDataSet.timing_events.reserve(sizeof...(others) + 1UZ);
 
     // Helper lambda to add data from a single DataSet
-    auto addDataSet = [&mergedDataSet](const DataSet<T>& ds, size_t dsIndex) {
+    auto addDataSet = [&mergedDataSet](const DataSet<T>& ds, size_t dsIndex) -> std::expected<void, gr::Error> {
         if (ds.axis_values != mergedDataSet.axis_values) {
-            throw gr::exception(std::format("incompatible axis_values for DataSet {}", dsIndex));
+            return std::unexpected(gr::Error(std::format("incompatible axis_values for DataSet {}", dsIndex)));
         }
         if (ds.signal_names.size() > 1UZ || ds.signal_names.empty()) {
-            throw gr::exception(std::format("incompatible signal_name.size={} for DataSet {}", ds.signal_names.size(), dsIndex));
+            return std::unexpected(gr::Error(std::format("incompatible signal_name.size={} for DataSet {}", ds.signal_names.size(), dsIndex)));
         }
 
         // append signal values
@@ -300,12 +315,15 @@ DataSet<T> merge(const DataSet<T>& first, const TDataSets&... others) {
 
         // append timing events - N.B. index remain referenced to the original index of the sub-DataSet
         mergedDataSet.timing_events.push_back(ds.timing_events[0]);
+        return {};
     };
 
-    std::size_t dsIndex = 0UZ;
-    addDataSet(first, dsIndex++);         // add the first DataSet
-    (addDataSet(others, dsIndex++), ...); // add other DataSets
-
+    std::size_t                    dsIndex = 0UZ;
+    std::expected<void, gr::Error> added   = addDataSet(first, dsIndex++); // add the first DataSet
+    ((added = added ? addDataSet(others, dsIndex++) : added), ...);        // add the other DataSets up to the first refusal
+    if (!added) {
+        return std::unexpected(added.error());
+    }
     return mergedDataSet;
 }
 

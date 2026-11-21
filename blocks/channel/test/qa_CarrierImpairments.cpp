@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <span>
@@ -218,6 +219,44 @@ const boost::ut::suite<"carrier impairments"> carrierTests = [] {
     "the sample rate must be positive"_test = [] {
         expect(gr::testing::initRefused<FrequencyOffset<C>>({{"sample_rate", 0.f}}));
         expect(gr::testing::initRefused<PhaseNoise<C>>({{"sample_rate", -1.f}}));
+    };
+
+    "a frequency or phase offset that is not finite is refused, naming that setting"_test = [] {
+        auto         block     = configured<FrequencyOffset<C>>({{"sample_rate", 1.0e6f}, {"frequency_offset", 1.0e3}});
+        const double increment = block._phasor.increment();
+        const double phase     = block._phasor.phase();
+        for (const char* key : {"frequency_offset", "phase_offset"}) {
+            const auto refused = block.set({{key, std::numeric_limits<double>::infinity()}});
+            expect(fatal(!refused.has_value())) << key;
+            expect(fatal(eq(refused.error().size(), 1UZ))) << key;
+            expect(eq(refused.error()[0].key, std::string(key)));
+            expect(refused.error()[0].reason.contains("must be finite")) << refused.error()[0].reason;
+        }
+        expect(eq(block._phasor.increment(), increment) && eq(block._phasor.phase(), phase)) << "the phasor keeps its increment and phase";
+    };
+
+    "a drift that is not finite is refused, naming drift, and the block keeps mixing without one"_test = [] {
+        auto       block   = configured<FrequencyOffset<C>>({{"sample_rate", 1.0e6f}, {"frequency_offset", 1.0e3}});
+        const auto refused = block.set({{"drift", std::numeric_limits<double>::quiet_NaN()}});
+        expect(fatal(!refused.has_value())) << "the call is refused";
+        expect(fatal(eq(refused.error().size(), 1UZ)));
+        expect(eq(refused.error()[0].key, std::string("drift")));
+        expect(refused.error()[0].reason.contains("must be finite")) << refused.error()[0].reason;
+
+        const std::vector<C> ones(1024UZ, C(1.f, 0.f));
+        const auto           out = runChunked(block, std::span<const C>(ones), ones.size());
+        expect(lt(std::abs(meanFrequency(out) - 1.0e-3), 1e-7)) << std::format("measured {:g} cyc/sample, the accepted 1 kHz at 1 MHz is 1e-3", meanFrequency(out));
+    };
+
+    "a batch whose phase offset is refused leaves the block mixing at the accepted frequency"_test = [] {
+        auto                         block  = configured<FrequencyOffset<C>>({{"sample_rate", 1.0e6f}, {"frequency_offset", 1.0e3}});
+        const gr::settings::Rejected failed = gr::testing::setAndApply(gr::settings::detail::settingsOf(block), {{"frequency_offset", 2.0e3}, {"phase_offset", std::numeric_limits<double>::infinity()}});
+        expect(std::ranges::any_of(failed, [](const gr::settings::Rejection& entry) { return entry.key == "phase_offset"; })) << "the phase offset is refused";
+
+        // the phase step across a run of ones is the frequency the block mixes at, in cycles per sample
+        const std::vector<C> ones(1024UZ, C(1.f, 0.f));
+        const auto           out = runChunked(block, std::span<const C>(ones), ones.size());
+        expect(lt(std::abs(meanFrequency(out) - 1.0e-3), 1e-7)) << std::format("measured {:g} cyc/sample, the accepted 1 kHz at 1 MHz is 1e-3", meanFrequency(out));
     };
 
     // the walk's step variance is what the stated linewidth means

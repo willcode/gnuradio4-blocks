@@ -289,7 +289,7 @@ struct Equalized {
     constexpr double          rate = static_cast<double>(kFft);
     const std::vector<double> delays{0., 2. / rate, 5. / rate, 9. / rate};
     const std::vector<double> powers{0., -3., -6., -9.};
-    return gr::channel::tapsFromProfile(std::span<const double>(delays), std::span<const double>(powers), rate, true);
+    return gr::channel::tapsFromProfile(std::span<const double>(delays), std::span<const double>(powers), rate, true).value();
 }
 
 /// @brief The records' stream after the static multipath, with no noise.
@@ -653,6 +653,7 @@ const boost::ut::suite<"OFDM channel equalizer"> _equalizer = [] {
             {"alpha 0, outside its limits", "alpha", {{"alpha", 0.f}}},
             {"a NaN alpha, outside its limits", "alpha", {{"alpha", std::numeric_limits<float>::quiet_NaN()}}},
             {"fft_len 100, no power of two", "fft_len", {{"fft_len", gr::Size_t{100U}}}},
+            {"a QAM of 8 points, which the constellation refuses", "'arity':", {{"constellation", std::string("qam")}, {"arity", gr::Size_t{8U}}}},
         };
         for (const auto& [name, key, change] : refused) {
             const Outcome outcome = run(change, key);

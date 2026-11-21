@@ -5,6 +5,7 @@
 #include <complex>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <print>
 #include <span>
@@ -24,6 +25,7 @@
 #include <gnuradio-4.0/digital/PamSymbols.hpp>
 #include <gnuradio-4.0/filter/DesignedFilter.hpp>
 #include <gnuradio-4.0/sync/SymbolSync.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 namespace {
@@ -112,7 +114,7 @@ struct Rng {
  */
 [[nodiscard]] std::vector<CF> phaseOracle(std::span<const float> symbols, std::size_t sps, std::string_view shape, std::size_t symbolSpan, double h, double bt) {
     gr::digital::CpmPulse<float> pulse{};
-    pulse.configure(gr::digital::cpmPulseShapeFrom(shape), symbolSpan, sps, h, bt);
+    boost::ut::expect(boost::ut::fatal(pulse.configure(gr::digital::cpmPulseShapeFrom(shape).value(), symbolSpan, sps, h, bt).has_value()));
 
     std::vector<double> increments(symbols.size() * sps);
     pulse.incrementsFor(symbols, std::span<double>(increments));
@@ -383,6 +385,27 @@ const boost::ut::suite<"CpmModulate"> cpmModulateTests = [] {
         const std::vector<CF> output = modulate(block, pamStream(64UZ, 2UZ, 0xabcdefULL), 4UZ);
         expect(eq(output.size(), 256UZ));
         expect(approx(static_cast<double>(std::abs(output.back())), 1.0, 1e-6));
+    };
+
+    "a Gaussian pulse the sample grid cannot carry is refused by bt and keeps the pulse in place"_test = [] {
+        CpmModulate<float>        block = make<CpmModulate<float>>({{"pulse", std::string("gaussian")}, {"bt", 0.3}});
+        const std::vector<double> before(block._pulse.pulse().begin(), block._pulse.pulse().end());
+
+        // an infinite bt leaves the Gaussian no width; bt 40 at three samples a symbol leaves every tap below the
+        // smallest double; either way the designed pulse has no area
+        const auto infinite = block.set({{"bt", std::numeric_limits<double>::infinity()}});
+        expect(fatal(!infinite.has_value())) << "the check refuses an infinite bt";
+        expect(fatal(eq(infinite.error().size(), 1UZ)));
+        expect(eq(infinite.error()[0].key, std::string("bt")));
+        expect(infinite.error()[0].reason.contains("no area to normalize")) << infinite.error()[0].reason;
+
+        const auto narrow = block.set({{"samples_per_symbol", gr::Size_t{3U}}, {"pulse_length", gr::Size_t{2U}}, {"bt", 40.0}});
+        expect(fatal(!narrow.has_value())) << "and a Gaussian narrower than the grid";
+        expect(fatal(eq(narrow.error().size(), 1UZ)));
+        expect(eq(narrow.error()[0].key, std::string("bt")));
+        expect(narrow.error()[0].reason.contains("no area to normalize")) << narrow.error()[0].reason;
+        expect(eq(block._pulse.samplesPerSymbol(), 8UZ)) << "the pulse keeps its rate";
+        expect(std::ranges::equal(block._pulse.pulse(), before)) << "and the pulse designed before";
     };
 
     "a discriminator receiver's bit error rate against the noncoherent reference"_test = [] {

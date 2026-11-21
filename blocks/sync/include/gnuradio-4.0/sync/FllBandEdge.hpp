@@ -5,6 +5,8 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <expected>
+#include <format>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -72,10 +74,11 @@ difference by the sum, so no AGC is needed and the gain is tabulated.
     std::uint64_t                                                    _ignoredTags = 0ULL;
 
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
-        if (s.min_frequency > s.max_frequency) {
-            return gr::Refused(s.min_frequency, "must be <= max_frequency");
+        // the band-edge design takes the length as an int
+        if (s.filter_length.value > static_cast<gr::Size_t>(std::numeric_limits<int>::max())) {
+            return gr::Refused(s.filter_length, std::format("must be at most {}", std::numeric_limits<int>::max()));
         }
-        return {};
+        return detail::checkCarrierSettings(s);
     }
 
     void applySettings(const Settings& s) {
@@ -83,10 +86,17 @@ difference by the sum, so no AGC is needed and the gain is tabulated.
         const float upper = s.max_frequency == 0.f && s.min_frequency == 0.f ? +limit : s.max_frequency.value;
         const float lower = s.max_frequency == 0.f && s.min_frequency == 0.f ? -limit : s.min_frequency.value;
 
-        detail::applyCarrierSettings(_loop, s.noise_bandwidth, 1.0, lower, upper);
+        // the check and the limits hold filter_length in [3, INT_MAX], samples_per_symbol above 0 and rolloff in [0, 1], which the constructor accepts; the discriminant is built before the loop changes
+        gr::sync::BandEdgeDiscriminant<gr::sync::BandEdgeForm::RealTaps> discriminant(static_cast<int>(s.filter_length), s.samples_per_symbol, s.rolloff);
+        if (std::expected<void, gr::Error> applied = detail::applyCarrierSettings(_loop, s.noise_bandwidth, 1.0, lower, upper); !applied) {
+            this->fail(s.min_frequency, applied.error().message);
+            this->fail(s.max_frequency, applied.error().message);
+            return;
+        }
         // The discriminant's gain is per cycle per sample and the loop's phase is in radians; the 2*pi is the conversion.
-        _loop.setDetectorGain(effectiveDetectorGain() / (2.0 * std::numbers::pi));
-        _discriminant = gr::sync::BandEdgeDiscriminant<gr::sync::BandEdgeForm::RealTaps>(static_cast<int>(s.filter_length), s.samples_per_symbol, s.rolloff);
+        // detector_gain, or samples_per_symbol in its place, is positive by its limit, and the loop accepts the gain derived from it
+        std::ignore   = _loop.setDetectorGain(effectiveDetectorGain() / (2.0 * std::numbers::pi));
+        _discriminant = std::move(discriminant);
     }
 
     void reset() {

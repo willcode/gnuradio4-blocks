@@ -456,6 +456,36 @@ const boost::ut::suite<"arbitrary resampler"> arbitraryResamplerTests = [] {
         expect(that % (head.offsetsOf("tag0") == std::vector<std::size_t>{placed})) << "tags placed before the change keep their offsets";
     };
 
+    "a rate the 64-bit step cannot represent is refused and the kernel keeps its step"_test = [] {
+        constexpr std::size_t         kBank     = 32UZ;
+        const std::vector<float>      prototype = prototypeFor(kBank, 0.4);
+        ArbitraryRateResampler<float> block     = makeResampler<float>({{"rate", 0.5}, {"bank_size", static_cast<gr::Size_t>(kBank)}, {"min_rate", 0.4}, {"taps", prototype}});
+        const std::uint64_t           step      = block.kernel().step();
+
+        // L*2^32/r below one step at r = 1e12 for L = 32
+        const auto refused = block.set({{"rate", 1e12}});
+        expect(fatal(!refused.has_value()));
+        expect(fatal(eq(refused.error().size(), 1UZ)));
+        expect(eq(refused.error()[0].key, std::string("rate")));
+        expect(refused.error()[0].reason.contains("rounds to nothing")) << refused.error()[0].reason;
+        expect(eq(block.kernel().step(), step)) << "the kernel keeps its step";
+    };
+
+    "a batch with a rate outside the step's domain and a redesign key keeps the kernel"_test = [] {
+        constexpr std::size_t         kBank     = 32UZ;
+        const std::vector<float>      prototype = prototypeFor(kBank, 0.4);
+        ArbitraryRateResampler<float> block     = makeResampler<float>({{"rate", 0.5}, {"bank_size", static_cast<gr::Size_t>(kBank)}, {"min_rate", 0.4}, {"taps", prototype}});
+        const std::uint64_t           step      = block.kernel().step();
+
+        // rolloff asks for a rebuild, whose kernel cannot take r = 1e12
+        const gr::settings::Rejected failed = gr::testing::setAndApply(gr::settings::detail::settingsOf(block), {{"rate", 1e12}, {"rolloff", 0.25f}});
+        expect(fatal(!failed.empty()));
+        expect(eq(failed[0].key, std::string("rate")));
+        expect(fatal(block._resampler.has_value())) << "the block still holds a kernel";
+        expect(eq(block.kernel().step(), step)) << "with its step";
+        expect(eq(block.bankSize(), kBank)) << "and its bank";
+    };
+
     "a tag waiting behind the consumed prefix is mapped by the rate that consumes it"_test = [] {
         constexpr std::size_t  kBank   = 32UZ;
         constexpr float        kRateIn = 480000.f;

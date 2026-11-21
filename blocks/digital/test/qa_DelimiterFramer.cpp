@@ -156,6 +156,19 @@ const boost::ut::suite<"delimiter framer"> delimiterFramerTests = [] {
         notReady({{"max_payload_items", gr::Size_t{16}}}, "end_delimiter");
     };
 
+    "a framing the library refuses is refused in the check, naming the setting that causes it"_test = [] {
+        const auto refusedAt = [](gr::property_map settings, std::string_view key, std::string_view reason) {
+            DelimiterFramer                                   block(std::move(settings));
+            const std::expected<void, gr::settings::Rejected> ready = block.check({});
+            boost::ut::expect(boost::ut::fatal(!ready.has_value())) << key;
+            boost::ut::expect(std::ranges::any_of(ready.error(), [key, reason](const gr::settings::Rejection& entry) { return entry.key == key && entry.reason.contains(reason); })) << key << ": " << ready.error()[0].key << " " << ready.error()[0].reason;
+        };
+
+        // SLIP's framing with the introducer's own pair dropped: the receiver accepts it, the transmitter cannot escape 0xDB
+        refusedAt({{"end_delimiter", std::string("11000000")}, {"max_payload_items", gr::Size_t{64}}, {"bits_per_item", gr::Size_t{8}}, {"transparency", std::string("byte_escape")}, {"escape_item", gr::Size_t{0xDB}}, {"escape_map", std::vector<gr::Size_t>{0xDC, 0xC0}}}, "escape_map", "does not list as an original value");
+        refusedAt({{"end_delimiter", std::string("01111110")}, {"max_payload_items", gr::Size_t{64}}, {"transparency", std::string("bit_stuffing")}, {"abort_ones", gr::Size_t{6}}}, "abort_ones", "does not exceed the run");
+    };
+
     "an idle framer answers that it waits for input, not progress"_test = [] {
         DelimiterFramer     block = make<DelimiterFramer>(hdlcFraming(1024U));
         std::vector<Record> room(2UZ);

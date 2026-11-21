@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <random>
+#include <string>
 
 #include <format>
 
@@ -298,6 +299,30 @@ const boost::ut::suite<"Power Metrics Estimators"> powerEstimatorTests = [] {
 
         expect(block.processBulk(spanInVoltage, spanInCurrent, spanActive, spanReactive, spanApparent, spanRmsU, spanRmsI) == gr::work::Status::OK);
         expect(eq(std::ranges::count_if(rmsVoltageVec, [](T value) { return !std::isnan(value); }), static_cast<std::ptrdiff_t>(nIn / kFactor))) << "one output for each factor's worth of inputs";
+    };
+
+    "PowerMetrics refuses a corner its float design cannot hold and names the setting"_test = [] {
+        PowerMetrics<float, 1UZ> block;
+        // at fc/fs = 1e-10 a float biquad rounds its pole onto z = 1
+        for (const char* key : {"high_pass", "low_pass"}) {
+            const auto refused = block.set({{key, 1e-6f}});
+            expect(fatal(!refused.has_value())) << key;
+            expect(fatal(eq(refused.error().size(), 1UZ))) << key;
+            expect(eq(refused.error()[0].key, std::string(key)));
+            expect(refused.error()[0].reason.contains("outside the unit circle")) << refused.error()[0].reason;
+        }
+
+        // half the output rate, 0.5 * 1e4 / 4e9 Hz, is the cutoff here, so decimate is the setting to change
+        const auto decimated = block.set({{"decimate", gr::Size_t{4'000'000'000U}}});
+        expect(fatal(!decimated.has_value()));
+        expect(fatal(eq(decimated.error().size(), 1UZ)));
+        expect(eq(decimated.error()[0].key, std::string("decimate")));
+        expect(decimated.error()[0].reason.contains("outside the unit circle")) << decimated.error()[0].reason;
+
+        const auto infinite = block.set({{"sample_rate", std::numeric_limits<float>::infinity()}});
+        expect(fatal(!infinite.has_value()));
+        expect(fatal(eq(infinite.error().size(), 1UZ)));
+        expect(eq(infinite.error()[0].key, std::string("sample_rate")));
     };
 
     "PowerFactor"_test = []<typename TestParam>() {

@@ -659,6 +659,25 @@ const boost::ut::suite<"linear equalizer"> linearEqualizerTests = [] {
         expect(nothrow([] { construct<LinearEqualizer<float>>({{"algorithm", std::string("nlms")}}); }));
         expect(nothrow([] { construct<LinearEqualizer<float>>({{"num_taps", 127U}, {"samples_per_symbol", 2U}}); }));
     };
+
+    "a constellation or an alphabet the library refuses is refused in the check, naming the setting"_test = [] {
+        LinearEqualizer<float> block{};
+        init(block);
+        const std::size_t taps = block._filter._nTaps;
+
+        const auto arity = block.set({{"constellation", std::string("qam")}, {"arity", 8U}});
+        expect(fatal(!arity.has_value() && eq(arity.error().size(), 1UZ)));
+        expect(eq(arity.error()[0].key, std::string("arity")));
+        expect(arity.error()[0].reason.contains("power of four")) << arity.error()[0].reason;
+
+        // points with no power: the constellation takes them unscaled, and the modulus reference refuses them
+        const auto silent = block.set({{"constellation", std::string("custom")}, {"points", std::vector<float>(8UZ, 0.0f)}, {"normalization", std::string("none")}});
+        expect(fatal(!silent.has_value() && eq(silent.error().size(), 1UZ)));
+        expect(eq(silent.error()[0].key, std::string("points")));
+        expect(silent.error()[0].reason.contains("carries no power")) << silent.error()[0].reason;
+
+        expect(eq(block._filter._nTaps, taps) && eq(block._constellation.size(), 4UZ)) << "the filter and the constellation stay as they were";
+    };
 };
 
 int main() { /* not needed for UT */ }

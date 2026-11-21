@@ -10,6 +10,7 @@
 #include <print>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <vector>
@@ -371,7 +372,7 @@ const boost::ut::suite<"signal quality"> signalQualityTests = [] {
         };
         constexpr double kEnvelope = 0.10;
 
-        const Constellation<float> constellation = Constellation<float>::qam(16UZ);
+        const Constellation<float> constellation = Constellation<float>::qam(16UZ).value();
         const double               kurtosis      = kurtosisOf(constellation);
         const std::vector<CF>      transmitted   = symbolStream(constellation, kSymbols, 0x452821e638d01377ULL);
         std::println("16QAM has a signal kurtosis of {:.6f} where m2m4 assumes one", kurtosis);
@@ -586,6 +587,22 @@ const boost::ut::suite<"signal quality"> signalQualityTests = [] {
             init(live);
             restage(live, {{"window", 0U}});
         })) << "on a live change as well";
+    };
+
+    "a constellation the library refuses is refused in the check, naming the setting"_test = [] {
+        EvmMeter<float> evm{};
+        init(evm);
+        SnrEstimator<float> snr{};
+        init(snr);
+        const auto refusedAs = [](auto& block, std::string_view which) {
+            const auto refused = block.set({{"constellation", std::string("psk")}, {"arity", 6U}});
+            expect(fatal(!refused.has_value() && eq(refused.error().size(), 1UZ))) << which;
+            expect(eq(refused.error()[0].key, std::string("arity"))) << which;
+            expect(refused.error()[0].reason.contains("power of two")) << which << ": " << refused.error()[0].reason;
+            expect(eq(block._constellation.size(), 4UZ)) << which << " keeps its QPSK";
+        };
+        refusedAs(evm, "evm");
+        refusedAs(snr, "snr");
     };
 
     "the record port publishes a closed window, and states it in symbols"_test = [] {

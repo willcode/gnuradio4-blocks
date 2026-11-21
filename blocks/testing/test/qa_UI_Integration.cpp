@@ -51,6 +51,27 @@ const boost::ut::suite TagTests = [] {
         expect(funcGen.setTagCouplings({{"segment", std::string(gr::tag::CONTEXT.key())}}).has_value());
     };
 
+    "ImChartMonitor drops an inconsistent DataSet and ends at shutdown"_test = [] {
+        ImChartMonitor<gr::DataSet<float>> monitor;
+        expect(gr::testing::setAndApply(gr::settings::detail::settingsOf(monitor), {{"timeout_ms", std::uint64_t{0}}}).empty());
+
+        gr::DataSet<float> unlabeled; // axis values without an axis name are inconsistent
+        unlabeled.axis_values   = {{0.f, 1.f, 2.f}};
+        unlabeled.extents       = {3};
+        unlabeled.signal_values = {1.f, 2.f, 3.f};
+        unlabeled.signal_ranges = {gr::Range<float>{1.f, 3.f}};
+        monitor._historyBufferY.push_back(unlabeled);
+        expect(monitor.draw() == work::Status::ERROR);
+        expect(monitor._historyBufferY.empty()) << "the refused DataSet leaves the history";
+        expect(monitor.draw() == work::Status::OK) << "the next tick draws without it";
+
+        expect(fatal(monitor.changeStateTo(lifecycle::State::INITIALISED).has_value()));
+        expect(fatal(monitor.changeStateTo(lifecycle::State::RUNNING).has_value()));
+        expect(fatal(monitor.changeStateTo(lifecycle::State::REQUESTED_STOP).has_value()));
+        monitor._historyBufferY.push_back(unlabeled);
+        expect(monitor.draw() == work::Status::DONE) << "a refusal during shutdown still ends a UI loop";
+    };
+
     "FunctionGenerator + ClockSource FAIR test"_test = [] {
         using namespace function_generator;
         constexpr std::uint64_t lengthSeconds = 10;

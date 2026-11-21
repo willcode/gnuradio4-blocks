@@ -54,7 +54,7 @@ auto driveFll(FllBandEdge& block, std::span<const CF> input, std::size_t chunk =
 
 /// @brief Root-raised-cosine QPSK at `sps` samples per symbol, scaled to a mean power of `power` and offset in frequency.
 [[nodiscard]] std::vector<CF> shapedQpsk(std::size_t nSamples, int sps, double rolloff, double power, double offset, std::uint32_t seed) {
-    const std::vector<float> taps     = gr::filter::fir::design::rootRaisedCosine(static_cast<std::size_t>(8 * sps + 1), static_cast<double>(sps), rolloff);
+    const std::vector<float> taps     = gr::filter::fir::design::rootRaisedCosine(static_cast<std::size_t>(8 * sps + 1), static_cast<double>(sps), rolloff).value();
     const std::size_t        nSymbols = nSamples / static_cast<std::size_t>(sps) + taps.size() / static_cast<std::size_t>(sps) + 4UZ;
 
     std::mt19937                       rng(seed);
@@ -225,6 +225,17 @@ const boost::ut::suite<"FllBandEdge"> fllTests = [] {
         expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"detector_gain", -1.0}})) << "a negative detector gain";
         expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"noise_bandwidth", 0.0}})) << "zero bandwidth";
         expect(gr::testing::initRefused<gr::blocks::sync::FllBandEdge>({{"min_frequency", 1.f}, {"max_frequency", -1.f}})) << "crossed bounds";
+    };
+
+    "a filter_length above INT_MAX is refused under filter_length, and the loop keeps its bounds"_test = [] {
+        FllBandEdge                  block  = makeFll();
+        const float                  upper  = block.loop().maxFrequency();
+        const float                  lower  = block.loop().minFrequency();
+        const gr::settings::Rejected failed = gr::testing::setAndApply(gr::settings::detail::settingsOf(block), {{"max_frequency", 0.5f}, {"min_frequency", -0.5f}, {"filter_length", gr::Size_t{2147483648U}}});
+        expect(fatal(eq(failed.size(), 1UZ)));
+        expect(eq(failed[0].key, std::string("filter_length")));
+        expect(failed[0].reason.contains("must be at most 2147483647")) << failed[0].reason;
+        expect(eq(block.loop().maxFrequency(), upper) && eq(block.loop().minFrequency(), lower)) << "the loop keeps its bounds";
     };
 
     "tags ride through, the two loop tags do not, and a wild payload cannot hang the block"_test = [] {

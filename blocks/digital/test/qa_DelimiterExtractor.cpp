@@ -243,6 +243,27 @@ const boost::ut::suite<"delimiter extractor"> delimiterExtractorTests = [] {
         notReady({{"max_payload_items", gr::Size_t{16}}}, "end_delimiter");
     };
 
+    "a framing the library refuses is refused in the check, naming the setting that causes it"_test = [] {
+        const auto refusedAt = [](gr::property_map changes, std::string_view key, std::string_view reason) {
+            gr::property_map settings{{"end_delimiter", std::string("01111110")}, {"max_payload_items", gr::Size_t{64}}, {"transparency", std::string("bit_stuffing")}, {"stuff_after_ones", gr::Size_t{5}}, {"abort_ones", gr::Size_t{7}}};
+            for (auto& [name, value] : changes) {
+                settings.insert_or_assign(name, value);
+            }
+            DelimiterExtractor<std::uint8_t>                  block(std::move(settings));
+            const std::expected<void, gr::settings::Rejected> ready = block.check({});
+            boost::ut::expect(boost::ut::fatal(!ready.has_value())) << key;
+            boost::ut::expect(std::ranges::any_of(ready.error(), [key, reason](const gr::settings::Rejection& entry) { return entry.key == key && entry.reason.contains(reason); })) << key << ": " << ready.error()[0].key << " " << ready.error()[0].reason;
+        };
+
+        refusedAt({{"abort_ones", gr::Size_t{6}}}, "abort_ones", "does not exceed the run");
+        refusedAt({{"stuff_after_ones", gr::Size_t{1}}}, "stuff_after_ones", "must be in [2, 62]");
+        refusedAt({{"end_delimiter", std::string("0111110")}}, "end_delimiter", "a conforming encoder can produce this delimiter");
+        refusedAt({{"end_delimiter", std::string("0111x110")}}, "end_delimiter", "'0' and '1' characters only");
+        refusedAt({{"min_payload_items", gr::Size_t{0}}}, "min_payload_items", "must be at least 1");
+        refusedAt({{"frame_open", std::string("start")}}, "start_delimiter", "needs a startDelimiter");
+        refusedAt({{"transparency", std::string("byte_escape")}}, "bits_per_item", "needs a byte");
+    };
+
     "delimiters at every boundary, in all three transparency modes"_test = [] {
         struct Mode {
             const char* transparency;

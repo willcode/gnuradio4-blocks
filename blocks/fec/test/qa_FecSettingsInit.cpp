@@ -218,6 +218,23 @@ const boost::ut::suite<"fec settings at the initialization"> fecInitTests = [] {
             expect(reasonsOf(checked.error()).contains("must be 0 when kind is convolutional")) << reasonsOf(checked.error());
         }
 
+        // the kernel's own rules on how the values combine refuse under the setting at fault, with the kernel's text
+        const auto expectKernelRefusal = [](auto&& block, const std::vector<std::string>& keys, std::string_view reason) {
+            const auto checked = block.check({});
+            expect(fatal(!checked.has_value())) << std::format("refused for {}", reason);
+            expect(keysOf(checked.error()) == keys) << reasonsOf(checked.error());
+            expect(reasonsOf(checked.error()).contains(reason)) << reasonsOf(checked.error());
+        };
+        expectKernelRefusal(Interleave<std::uint8_t>({{"kind", std::string("block")}, {"rows", gr::Size_t{2048U}}, {"cols", gr::Size_t{1024U}}}), {"rows", "cols"}, "beyond the frame ceiling");
+        expectKernelRefusal(Interleave<std::uint8_t>({{"kind", std::string("block")}, {"rows", gr::Size_t{2U}}, {"cols", gr::Size_t{8U}}, {"window_offset", gr::Size_t{16U}}}), {"window_offset"}, "at or past the 16-item frame");
+        expectKernelRefusal(Interleave<std::uint8_t>({{"kind", std::string("block")}, {"rows", gr::Size_t{2U}}, {"cols", gr::Size_t{8U}}, {"window_offset", gr::Size_t{2U}}, {"window_length", gr::Size_t{15U}}}), {"window_length"}, "runs past the 16-item frame");
+        // a window_length of 0 is the whole frame; the window_offset the user set moves it outside
+        expectKernelRefusal(Interleave<std::uint8_t>({{"kind", std::string("block")}, {"rows", gr::Size_t{2U}}, {"cols", gr::Size_t{8U}}, {"window_offset", gr::Size_t{2U}}}), {"window_offset"}, "runs past the 16-item frame");
+        expectKernelRefusal(Interleave<std::uint8_t>({{"kind", std::string("convolutional")}, {"branches", gr::Size_t{4096U}}, {"unit_delay", gr::Size_t{1U}}}), {"branches", "unit_delay"}, "latency beyond the ceiling");
+        expectKernelRefusal(Interleave<std::uint8_t>({{"kind", std::string("permutation")}, {"table", std::vector<gr::Size_t>{0U, 0U}}}), {"table"}, "the table is not a permutation");
+        expectKernelRefusal(Deinterleave<std::uint8_t>({{"kind", std::string("block")}, {"rows", gr::Size_t{2048U}}, {"cols", gr::Size_t{1024U}}}), {"rows", "cols"}, "beyond the frame ceiling");
+        expectKernelRefusal(Deinterleave<std::uint8_t>({{"kind", std::string("permutation")}, {"table", std::vector<gr::Size_t>{0U, 2U}}}), {"table"}, "outside a 2-item frame");
+
         const std::vector<std::string> puncture = requiredInitFailures<Puncture>({{"pattern", std::string("110")}}, {});
         expect(puncture.empty()) << failuresOf(puncture);
         const std::vector<std::string> depuncture = requiredInitFailures<Depuncture>({{"pattern", std::string("110")}}, {});

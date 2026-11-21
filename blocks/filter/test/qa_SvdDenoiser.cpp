@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <span>
@@ -64,6 +65,92 @@ const boost::ut::suite<"SvdDenoiser Block"> svdDenoiserBlockTests = [] {
         }
         expect(eq(outputs.size(), 100UZ));
         expect(std::isfinite(outputs.back())) << "output should be finite";
+    };
+
+    "SvdDenoiser a window of NaN ends processBulk with ERROR"_test = [] {
+        SvdDenoiser<double> denoiser;
+        expect(denoiser.set({{"window_size", 8U}}).has_value());
+        denoiser.start();
+
+        const std::vector<double> undefined(8UZ, std::numeric_limits<double>::quiet_NaN());
+        std::vector<double>       output(undefined.size());
+        expect(denoiser.processBulk(std::span<const double>(undefined), std::span<double>(output)) == gr::work::Status::ERROR) << "a decomposition of NaN does not converge";
+    };
+
+    "SvdDenoiser a window of NaN in the epilogue emits the error and releases the held tags"_test = [] {
+        SvdDenoiser<double> denoiser;
+        expect(denoiser.set({{"window_size", 8U}}).has_value());
+        denoiser.start();
+        gr::PortOut<double> writer;
+        gr::PortIn<double>  reader;
+        gr::MsgPortIn       messages;
+        expect(fatal(writer.connect(denoiser.in).has_value()));
+        expect(fatal(denoiser.out.connect(reader).has_value()));
+        expect(fatal(denoiser.msgOut.connect(messages).has_value()));
+        {
+            // the tag at input 10 lies past the epilogue's eight inputs; the epilogue releases it at the end of the stream
+            auto nan = writer.reserve<gr::SpanReleasePolicy::ProcessNone>(12UZ);
+            std::ranges::fill(nan, std::numeric_limits<double>::quiet_NaN());
+            nan.publishTag(gr::property_map{{"marker", 1}}, 10UZ);
+            nan.publish(12UZ);
+        }
+        gr::work::Status status = gr::work::Status::OK;
+        {
+            auto input  = denoiser.in.get<gr::SpanReleasePolicy::ProcessNone>(8UZ);
+            auto output = denoiser.out.reserve<gr::SpanReleasePolicy::ProcessNone>(8UZ);
+            status      = denoiser.processEpilogue(input, output);
+        }
+        expect(status == gr::work::Status::ERROR);
+
+        std::string reason;
+        auto        emitted = messages.streamReader().get();
+        for (const gr::Message& message : emitted) {
+            if (!message.data.has_value()) {
+                reason = message.data.error().message;
+            }
+        }
+        std::ignore = emitted.consume(emitted.size());
+        expect(reason.contains("SVD computation failed")) << reason;
+
+        auto tags   = reader.tagReader().get();
+        bool marked = false;
+        for (const gr::Tag& tag : tags) {
+            marked = marked || tag.map.contains(gr::property_map::key_type{"marker"});
+        }
+        std::ignore = tags.consume(tags.size());
+        expect(marked) << "the held tag leaves at the end of the stream";
+    };
+
+    "SvdDenoiser a window of NaN in the epilogue of a graph run emits the error and ends the stream"_test = [] {
+        using namespace gr::blocks::testing;
+        constexpr gr::Size_t kSamples = 12U;
+        gr::Graph            graph;
+        auto&                source = graph.emplaceBlock<TagSource<double, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", kSamples}, {"values", gr::Tensor<double>(std::vector<double>(kSamples, std::numeric_limits<double>::quiet_NaN()))}});
+        source._tags.emplace_back(10UZ, gr::property_map{{"marker", 1}});
+        auto& denoiser = graph.emplaceBlock<SvdDenoiser<double>>({{"window_size", 8U}});
+        // the input's minimum exceeds the stream's length; every sample reaches the epilogue
+        denoiser.in.min_samples = 64UZ;
+        auto sinks              = gr::blocks::filter::testing::connectEndSinks<double>(graph, denoiser);
+        expect(fatal(graph.connect<"out", "in">(source, denoiser).has_value()));
+        expect(fatal(sinks.has_value()));
+
+        gr::scheduler::Simple<> scheduler;
+        expect(fatal(scheduler.exchange(std::move(graph)).has_value()));
+        gr::MsgPortIn fromScheduler;
+        expect(fatal(scheduler.msgOut.connect(fromScheduler).has_value()));
+        const auto result = scheduler.runAndWait();
+        expect(result.has_value()) << "the epilogue's error does not fail the run: " << (result.has_value() ? std::string{} : result.error().message);
+
+        std::string reason;
+        auto        received = fromScheduler.streamReader().get();
+        for (const gr::Message& message : received) {
+            if (!message.data.has_value() && message.data.error().message.contains("SVD computation failed")) {
+                reason = message.data.error().message;
+            }
+        }
+        std::ignore = received.consume(received.size());
+        expect(!reason.empty()) << "the scheduler passes on the epilogue's error";
+        gr::blocks::filter::testing::expectAtStreamEnd(*sinks, 0UZ, {"marker"}, "a NaN epilogue");
     };
 
     "SvdDenoiser float filters a clean tone of period 10"_test = [] {
@@ -199,6 +286,16 @@ const boost::ut::suite<"SvdDenoiser edge cases"> svdDenoiserEdgeCaseTests = [] {
                 outputs.push_back(filterOne(denoiser, std::sin(2.0 * std::numbers::pi * static_cast<double>(i) / 16.0)));
             }
             expect(std::isfinite(outputs.back()));
+        };
+
+        "hankel_rows above window_size is refused, naming hankel_rows"_test = [] {
+            SvdDenoiser<double> denoiser;
+            const auto          refused = denoiser.set({{"window_size", 8U}, {"hankel_rows", 16U}});
+            expect(fatal(!refused.has_value())) << "the check accepts more Hankel rows than the window holds";
+            expect(fatal(eq(refused.error().size(), 1UZ)));
+            expect(eq(refused.error()[0].key, std::string("hankel_rows")));
+            expect(refused.error()[0].reason.contains("must be <= window_size")) << refused.error()[0].reason;
+            expect(denoiser.set({{"window_size", 8U}, {"hankel_rows", 8U}}).has_value()) << "as many rows as the window holds";
         };
 
         "custom hankel_rows"_test = [] {

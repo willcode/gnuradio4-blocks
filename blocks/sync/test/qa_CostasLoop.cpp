@@ -250,6 +250,17 @@ const boost::ut::suite<"CostasLoop"> costasTests = [] {
         expect(gr::testing::initRefused<gr::blocks::sync::CostasLoop>({{"min_frequency", 1.f}, {"max_frequency", -1.f}})) << "crossed bounds";
     };
 
+    "a frequency bound that is not a number is refused in the check, naming the bound"_test = [] {
+        constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+        for (const char* bound : {"min_frequency", "max_frequency"}) {
+            CostasLoop block   = makeCostas();
+            const auto refused = block.set({{bound, kNaN}});
+            expect(fatal(!refused.has_value() && eq(refused.error().size(), 1UZ))) << bound;
+            expect(eq(refused.error()[0].key, std::string(bound)));
+            expect(refused.error()[0].reason.contains("must be a number")) << refused.error()[0].reason;
+        }
+    };
+
     "tags ride through, the two loop tags do not, and a wild payload cannot hang the block"_test = [] {
         constexpr std::size_t      kSamples = 200UZ;
         const std::vector<CF>      input    = pskStream(kSamples, 4UZ, 1.0, 1e-3, 0.0, 9U);

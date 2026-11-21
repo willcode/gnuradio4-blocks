@@ -78,6 +78,23 @@ const boost::ut::suite<"ofdm settings at the initialization"> ofdmInitTests = []
         expectInitializes<ChannelEqualizer>({{"data_carriers", dataCarriers()}, {"pilot_carriers", pilotCarriers()}, {"pilot_symbols", std::vector<float>{1.f, 0.f, -1.f, 0.f}}, {"sync_word", flatSymbol()}, {"n_sync", gr::Size_t{2U}}, {"sync_index", gr::Size_t{1U}}, {"tracking", std::string("cpe_interp")}}, "an equalizer with pilots and a sync word");
     };
 
+    "a numerology the carrier map refuses names the setting that causes it"_test = [] {
+        const auto refusedKey = []<typename TBlock>(gr::property_map changes) -> std::string {
+            TBlock     block;
+            const auto refused = block.set(changes);
+            if (refused.has_value() || refused.error().size() != 1UZ) {
+                return "no single refusal";
+            }
+            return std::string(refused.error()[0].key);
+        };
+        const std::vector<std::int32_t> outOfRange{-2, 40};
+        const std::vector<std::int32_t> onData{-3, 1};
+        expect(eq(refusedKey.operator()<CarrierAllocator>({{"data_carriers", outOfRange}}), std::string("data_carriers")));
+        expect(eq(refusedKey.operator()<CarrierAllocator>({{"data_carriers", dataCarriers()}, {"pilot_carriers", onData}, {"pilot_symbols", std::vector<float>{1.f, 0.f}}}), std::string("pilot_carriers")));
+        expect(eq(refusedKey.operator()<ChannelEqualizer>({{"data_carriers", outOfRange}, {"sync_word", flatSymbol()}}), std::string("data_carriers")));
+        expect(eq(refusedKey.operator()<ChannelEqualizer>({{"data_carriers", dataCarriers()}, {"pilot_carriers", onData}, {"pilot_symbols", std::vector<float>{1.f, 0.f}}, {"sync_word", flatSymbol()}}), std::string("pilot_carriers")));
+    };
+
     "CpInsert and CpRemove"_test = [] {
         const std::vector<std::string> insert = gr::testing::initFailures<CpInsert>({
             {"cp_len", std::vector<gr::Size_t>{8U}},

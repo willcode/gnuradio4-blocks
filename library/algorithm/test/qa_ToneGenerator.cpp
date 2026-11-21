@@ -553,6 +553,14 @@ const boost::ut::suite toneGeneratorTests = [] {
         expect(that % (silent._type == ToneType::Const)) << "a rate that cannot carry a tone leaves the generator on its constant";
         expect(eq(silent._stepQ64, 0ULL)) << "and with no phase increment at all";
     };
+
+    "a finite frequency and rate whose increment overflows leave a constant, not the previous tone"_test = [] {
+        ToneGenerator<double> gen;
+        gen.configure(ToneType::Sin, 100., 1000., 0., 1., 0.);
+        gen.configure(ToneType::Sin, 1e300, 1e-10, 0., 1., 0.);
+        expect(that % (gen._type == ToneType::Const)) << "an increment that is not finite names no tone";
+        expect(eq(gen._tone.increment(), 0.)) << "and the phasor no longer steps at the previous tone's increment";
+    };
 };
 
 int main() { /* not needed for UT */ }
