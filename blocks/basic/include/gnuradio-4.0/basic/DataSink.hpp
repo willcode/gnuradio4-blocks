@@ -1367,7 +1367,9 @@ private:
         template<typename CallbackFW, DataSetMatcher<T> Matcher>
         explicit Listener(Matcher&& matcher_, CallbackFW&& cb) : matcher(std::forward<Matcher>(matcher_)), callback{std::forward<CallbackFW>(cb)} {}
 
-        inline void publishDataSet(const DataSet<T>& data) {
+        // The record is taken by value and moves into the ring slot or the callback. The input span is const, so the
+        // copy into the parameter remains.
+        inline void publishDataSet(DataSet<T> data) {
             if constexpr (!std::is_same_v<Callback, gr::meta::null_type>) {
                 callback(std::move(data));
             } else {

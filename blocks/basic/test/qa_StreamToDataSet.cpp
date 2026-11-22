@@ -510,6 +510,106 @@ const boost::ut::suite<"StreamToDataSet test"> streamToDataSetTest = [] {
             {genStop(0), genSingle(2), genStop(5), genSingle(7)}};
         runTestDataSet(50U, "CMD_DIAG_TRIGGER1", 7, 7, expectedValues, expectedTags, nMaxSamples);
     };
+
+    "a start with no stop closes at n_ceiling under n_max 0"_test = [] {
+        constexpr gr::Size_t nCeiling = 20U;
+        Graph                graph;
+        auto&                tagSrc = graph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1'000.f}, //
+                           {"n_samples_max", gr::Size_t{100U}}, {"name", "TagSource"}, {"verbose_console", false}, {"repeat_tags", false}, {"mark_tag", false}});
+        resetTriggerTime();
+        tagSrc._tags = {genStart(5), genStop(40), genStart(60)};
+
+        auto& recorder = graph.emplaceBlock<StreamToDataSet<float>>({{"filter", "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]"}, {"n_max", gr::Size_t{0U}}, {"n_ceiling", nCeiling}});
+        auto& sink     = graph.emplaceBlock<TagSink<DataSet<float>, ProcessFunction::USE_PROCESS_BULK>>({{"name", "dataSetSink"}, {"log_tags", true}, {"log_samples", true}, {"verbose_console", false}});
+        expect(graph.connect<"out", "in">(tagSrc, recorder).has_value());
+        expect(graph.connect<"out", "in">(recorder, sink).has_value());
+
+        gr::scheduler::Simple sched;
+        expect(fatal(sched.exchange(std::move(graph)).has_value()));
+        expect(sched.runAndWait().has_value());
+
+        expect(fatal(eq(sink._samples.size(), 2UZ))) << "each start closes at the ceiling, and the stop after the first cut opens nothing";
+        for (std::size_t i = 0UZ; i < sink._samples.size(); ++i) {
+            const DataSet<float>& ds    = sink._samples[i];
+            const float           first = i == 0UZ ? 5.f : 60.f;
+            expect(dataset::checkConsistency(ds, "cut record").has_value());
+            expect(eq(ds.signal_values.size(), static_cast<std::size_t>(nCeiling)));
+            for (std::size_t j = 0UZ; j < ds.signal_values.size(); ++j) {
+                expect(eq(ds.signal_values[j], first + static_cast<float>(j))) << "record" << i << "sample" << j;
+            }
+            const auto cut = ds.meta_information[0].find("truncated");
+            expect(cut != ds.meta_information[0].end() && cut->second.value_or(false)) << "record" << i;
+        }
+        expect(eq(recorder.status.n_records_cut.value, 2ULL));
+    };
+
+    "a record its stop closes under n_max 0 carries no truncated mark"_test = [] {
+        Graph graph;
+        auto& tagSrc = graph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1'000.f}, //
+            {"n_samples_max", gr::Size_t{50U}}, {"name", "TagSource"}, {"verbose_console", false}, {"repeat_tags", false}, {"mark_tag", false}});
+        resetTriggerTime();
+        tagSrc._tags = {genStart(5), genStop(25)};
+
+        auto& recorder = graph.emplaceBlock<StreamToDataSet<float>>({{"filter", "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]"}, {"n_max", gr::Size_t{0U}}, {"n_ceiling", gr::Size_t{30U}}});
+        auto& sink     = graph.emplaceBlock<TagSink<DataSet<float>, ProcessFunction::USE_PROCESS_BULK>>({{"name", "dataSetSink"}, {"log_tags", true}, {"log_samples", true}, {"verbose_console", false}});
+        expect(graph.connect<"out", "in">(tagSrc, recorder).has_value());
+        expect(graph.connect<"out", "in">(recorder, sink).has_value());
+
+        gr::scheduler::Simple sched;
+        expect(fatal(sched.exchange(std::move(graph)).has_value()));
+        expect(sched.runAndWait().has_value());
+
+        expect(fatal(eq(sink._samples.size(), 1UZ)));
+        expect(eq(sink._samples[0].signal_values.size(), 20UZ)) << "the stop closes the record before the ceiling";
+        expect(!sink._samples[0].meta_information[0].contains("truncated"));
+        expect(eq(recorder.status.n_records_cut.value, 0ULL));
+    };
+
+    "a start past max_open_records under n_max 0 opens no record and is counted"_test = [] {
+        Graph graph;
+        auto& tagSrc = graph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1'000.f}, //
+            {"n_samples_max", gr::Size_t{100U}}, {"name", "TagSource"}, {"verbose_console", false}, {"repeat_tags", false}, {"mark_tag", false}});
+        resetTriggerTime();
+        tagSrc._tags = {genStart(5), genStart(10), genStart(15)};
+
+        auto& recorder = graph.emplaceBlock<StreamToDataSet<float>>({{"filter", "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]"}, {"n_max", gr::Size_t{0U}}, {"n_ceiling", gr::Size_t{20U}}, {"max_open_records", gr::Size_t{2U}}});
+        auto& sink     = graph.emplaceBlock<TagSink<DataSet<float>, ProcessFunction::USE_PROCESS_BULK>>({{"name", "dataSetSink"}, {"log_tags", true}, {"log_samples", true}, {"verbose_console", false}});
+        expect(graph.connect<"out", "in">(tagSrc, recorder).has_value());
+        expect(graph.connect<"out", "in">(recorder, sink).has_value());
+
+        gr::scheduler::Simple sched;
+        expect(fatal(sched.exchange(std::move(graph)).has_value()));
+        expect(sched.runAndWait().has_value());
+
+        expect(fatal(eq(sink._samples.size(), 2UZ))) << "two records held, the third start refused";
+        expect(eq(sink._samples[0].signal_values.front(), 5.f));
+        expect(eq(sink._samples[1].signal_values.front(), 10.f));
+        expect(eq(recorder.status.n_starts_refused.value, 1ULL));
+        expect(eq(recorder.status.n_records_cut.value, 2ULL));
+    };
+
+    "pre-trigger samples under n_max 0 stop at n_ceiling"_test = [] {
+        Graph graph;
+        auto& tagSrc = graph.emplaceBlock<TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", 1'000.f}, //
+            {"n_samples_max", gr::Size_t{60U}}, {"name", "TagSource"}, {"verbose_console", false}, {"repeat_tags", false}, {"mark_tag", false}});
+        resetTriggerTime();
+        tagSrc._tags = {genStart(30)};
+
+        auto& recorder = graph.emplaceBlock<StreamToDataSet<float>>({{"filter", "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=2]"}, {"n_max", gr::Size_t{0U}}, {"n_pre", gr::Size_t{20U}}, {"n_ceiling", gr::Size_t{10U}}});
+        auto& sink     = graph.emplaceBlock<TagSink<DataSet<float>, ProcessFunction::USE_PROCESS_BULK>>({{"name", "dataSetSink"}, {"log_tags", true}, {"log_samples", true}, {"verbose_console", false}});
+        expect(graph.connect<"out", "in">(tagSrc, recorder).has_value());
+        expect(graph.connect<"out", "in">(recorder, sink).has_value());
+
+        gr::scheduler::Simple sched;
+        expect(fatal(sched.exchange(std::move(graph)).has_value()));
+        expect(sched.runAndWait().has_value());
+
+        expect(fatal(eq(sink._samples.size(), 1UZ)));
+        const DataSet<float>& ds = sink._samples[0];
+        expect(eq(ds.signal_values.size(), 10UZ)) << "the record never exceeds n_ceiling";
+        expect(eq(ds.signal_values.front(), 20.f)) << "the newest pre-trigger samples are kept";
+        expect(dataset::checkConsistency(ds, "pre-limited record").has_value());
+    };
 };
 
 int main() { /* not needed for UT */ }

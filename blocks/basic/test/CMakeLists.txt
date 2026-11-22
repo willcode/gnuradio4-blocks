@@ -18,6 +18,13 @@ if(NOT EMSCRIPTEN)
 endif()
 add_basic_test(qa_MessageDebug)
 add_basic_test(qa_SampleDelay)
+add_basic_test(qa_GraphBridge)
+
+# the two halves are loaded by block id through the global registry, so the shared libraries carrying the basic and the
+# math blocks have to be loaded for those ids to resolve
+add_basic_test(qa_GraphBridgeRegistry)
+target_link_libraries(qa_GraphBridgeRegistry PRIVATE gnuradio4::GrBasicBlocksShared gnuradio4::GrMathBlocksShared)
+set_tests_properties(qa_GraphBridgeRegistry PROPERTIES TIMEOUT 60)
 add_basic_test(qa_SkipHead)
 add_basic_test(qa_TagDebug)
 add_basic_test(qa_DropTagKeys)
@@ -25,6 +32,7 @@ add_basic_test(qa_IqCorrection)
 gr_pin_test_optimization(qa_IqCorrection BUILD_TYPE)
 # a case runs the swap into the carrier-tracking loop of the sync headers
 target_link_libraries(qa_IqCorrection PRIVATE gr-sync)
+add_basic_test(qa_IqTap)
 add_basic_test(qa_TriggerBlocks)
 add_basic_test(qa_Decimators)
 add_basic_test(qa_RealToComplex)
@@ -40,12 +48,16 @@ if(GR_ENABLE_BLOCK_REGISTRY AND INTERNAL_ENABLE_BLOCK_PLUGINS)
 endif()
 add_basic_test(qa_StreamToDataSet)
 add_basic_test(qa_DataSetToStream)
+add_basic_test(qa_ClockedDataSetToStream)
 add_basic_test(qa_DataSetToPacket)
 # the round-trip case runs the framing and CRC chain into the block, so it needs those headers too
 target_link_libraries(qa_DataSetToPacket PRIVATE gr-digital)
 add_basic_test(qa_PacketToDataSet)
 # the chain case runs the converted records into CrcCheck, so it needs the digital headers too
 target_link_libraries(qa_PacketToDataSet PRIVATE gr-digital)
+add_basic_test(qa_ChunkReassembler)
+add_basic_test(qa_RecordMerge)
+add_basic_test(qa_RecordUtils)
 add_basic_test(qa_SyncBlock)
 add_basic_test(qa_VectorSink)
 add_basic_test(qa_VectorSource)
@@ -163,5 +175,18 @@ endif()
 gr_add_graph_test(
   graph_basic_real_to_complex_end_tags
   graphs/real-to-complex-end-tags.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>)
+
+gr_add_graph_test(
+  graph_basic_deinterleave_tag
+  graphs/deinterleave-tag.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>)
+
+# SampleDelay forwards the tags it holds past its last output at the end-of-stream index
+gr_add_graph_test(
+  graph_basic_sample_delay_end_tags
+  graphs/sample-delay-end-tags.yaml
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrBasicBlocksShared>)

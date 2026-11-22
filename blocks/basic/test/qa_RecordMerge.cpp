@@ -1,0 +1,281 @@
+#include <boost/ut.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <functional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gnuradio-4.0/DataSet.hpp>
+#include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Scheduler.hpp>
+#include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+
+#include <gnuradio-4.0/basic/RecordMerge.hpp>
+#include <gnuradio-4.0/testing/TestSpans.hpp>
+
+/*
+ * The block keeps an order and a set of counts. Most assertions check that something did not happen. No record was
+ * dropped. No record was reordered within its input. An input that offers nothing, silent or unconnected, neither
+ * stalls the block nor disturbs another input's order. The mock spans drive processBulk directly, which makes a full
+ * output span reachable on purpose. One graph test runs the same properties through the scheduler and real ports.
+ */
+namespace qa_record_merge {
+
+using gr::blocks::basic::RecordMerge;
+using Record = gr::DataSet<std::uint8_t>;
+
+using gr::blocks::testing::span::InputSpan;
+using gr::blocks::testing::span::OutputSpan;
+
+/// @brief An input port that is declared but not connected.
+[[nodiscard]] InputSpan<Record> unconnectedInput() {
+    InputSpan<Record> span{std::span<const Record>{}};
+    span.isConnected = false;
+    return span;
+}
+
+/// @brief A one-signal record whose single item is @p mark. The mark names the record in a test.
+[[nodiscard]] Record record(std::uint8_t mark) {
+    Record r;
+    r.signal_values.push_back(mark);
+    r.extents.push_back(1);
+    r.signal_names.emplace_back("basic");
+    r.timing_events.resize(1UZ);
+    r.meta_information.resize(1UZ);
+    return r;
+}
+
+[[nodiscard]] std::vector<Record> records(std::span<const std::uint8_t> marks) {
+    std::vector<Record> out;
+    out.reserve(marks.size());
+    for (const std::uint8_t mark : marks) {
+        out.push_back(record(mark));
+    }
+    return out;
+}
+
+/// @brief The single item of every record of @p list, in the order the assertions are written in.
+[[nodiscard]] std::vector<std::uint8_t> marksOf(std::span<const Record> list) {
+    std::vector<std::uint8_t> marks;
+    marks.reserve(list.size());
+    for (const Record& r : list) {
+        marks.push_back(r.signal_values.empty() ? std::uint8_t{0U} : r.signal_values.front());
+    }
+    return marks;
+}
+
+/// @brief Everything one `processBulk` call published, with what each input span consumed.
+struct Call {
+    std::vector<Record>      out{};
+    std::vector<gr::Tag>     tags{};
+    std::vector<std::size_t> consumed{};
+    gr::work::Status         status = gr::work::Status::OK;
+};
+
+/// @brief One call over @p ins, offering @p outRoom records of output room. 0 offers room for all of them.
+[[nodiscard]] Call call(RecordMerge<std::uint8_t>& block, std::vector<InputSpan<Record>>& ins, std::size_t outRoom) {
+    std::size_t offered = 0UZ;
+    for (const auto& in : ins) {
+        offered += in.size();
+    }
+    std::vector<Record>          outBuf(outRoom == 0UZ ? offered + 1UZ : outRoom);
+    std::span<InputSpan<Record>> inSpans(ins);
+    Call                         result;
+    OutputSpan<Record>           outSpan{std::span<Record>(outBuf), 0UZ, &result.tags};
+    result.status = block.processBulk(inSpans, outSpan);
+    result.out.assign(outBuf.begin(), outBuf.begin() + static_cast<std::ptrdiff_t>(outSpan.count));
+    for (const auto& in : ins) {
+        result.consumed.push_back(in.consumed);
+    }
+    return result;
+}
+
+// ─── graph-side blocks, which assert the same properties through real ports and the scheduler ─────────────────────
+
+struct RecordSource : gr::Block<RecordSource> {
+    gr::PortOut<Record> out;
+    GR_MAKE_REFLECTABLE(RecordSource, out);
+
+    std::vector<Record> _records{};
+    std::size_t         _emitted = 0UZ;
+
+    gr::work::Status processBulk(gr::OutputSpanLike auto& outSpan) {
+        const std::size_t n = std::min(outSpan.size(), _records.size() - _emitted);
+        for (std::size_t k = 0UZ; k < n; ++k) {
+            outSpan[k] = _records[_emitted + k];
+        }
+        _emitted += n;
+        outSpan.publish(n);
+        return _emitted >= _records.size() ? gr::work::Status::DONE : gr::work::Status::OK;
+    }
+};
+
+struct RecordCollector : gr::Block<RecordCollector> {
+    gr::PortIn<Record> in;
+    GR_MAKE_REFLECTABLE(RecordCollector, in);
+
+    std::vector<Record> _records{};
+
+    gr::work::Status processBulk(gr::InputSpanLike auto& inSpan) {
+        for (std::size_t k = 0UZ; k < inSpan.size(); ++k) {
+            _records.push_back(inSpan[k]);
+        }
+        std::ignore = inSpan.consume(inSpan.size());
+        return gr::work::Status::OK;
+    }
+};
+
+} // namespace qa_record_merge
+
+using namespace qa_record_merge;
+
+int main() {
+    using namespace boost::ut;
+    using namespace gr;
+    using namespace std::string_literals;
+
+    "a full output span costs the call and never a record"_test = [] {
+        RecordMerge<std::uint8_t> block({{"n_inputs", gr::Size_t{3U}}});
+        block.init(block.progress);
+
+        const std::vector<std::uint8_t> firstMarks{10U, 11U, 12U, 13U};
+        const std::vector<std::uint8_t> secondMarks{20U, 21U};
+        const std::vector<Record>       first  = records(firstMarks);
+        const std::vector<Record>       second = records(secondMarks);
+
+        std::vector<InputSpan<Record>> ins;
+        ins.emplace_back(std::span<const Record>(first));
+        ins.emplace_back(std::span<const Record>(second));
+        ins.emplace_back(std::span<const Record>{}); // declared, offering nothing
+
+        const Call firstCall = call(block, ins, 3UZ);
+        expect(eq(firstCall.out.size(), 3UZ));
+        expect(eq(marksOf(firstCall.out), std::vector<std::uint8_t>{10U, 11U, 12U}));
+        expect(eq(firstCall.consumed, std::vector<std::size_t>{3UZ, 0UZ, 0UZ})) << "what did not fit was not consumed, so it is not lost";
+        expect(eq(block.status.n_records.value, std::vector<gr::Size_t>{3U, 0U, 0U}));
+
+        // the framework offers the unconsumed records again in the second call
+        std::vector<InputSpan<Record>> rest;
+        rest.emplace_back(std::span<const Record>(first).subspan(3UZ));
+        rest.emplace_back(std::span<const Record>(second));
+        rest.emplace_back(std::span<const Record>{});
+        const Call secondCall = call(block, rest, 3UZ);
+        expect(eq(marksOf(secondCall.out), std::vector<std::uint8_t>{13U, 20U, 21U})) << "the first input resumes where it stopped, still in order";
+        expect(eq(block.status.n_records.value, std::vector<gr::Size_t>{4U, 2U, 0U}));
+    };
+
+    // An unconnected input port offers nothing and reports nothing available. The ports are asynchronous. The
+    // framework's availability test passes when any one input has records. The block does not wait on a port that
+    // has nothing to offer.
+    "an input that offers nothing does not stall the block"_test = [] {
+        RecordMerge<std::uint8_t> block({{"n_inputs", gr::Size_t{3U}}});
+        block.init(block.progress);
+
+        const std::vector<std::uint8_t> marks{40U, 41U};
+        const std::vector<Record>       only = records(marks);
+
+        std::vector<InputSpan<Record>> ins;
+        ins.push_back(unconnectedInput()); // unconnected
+        ins.emplace_back(std::span<const Record>(only));
+        ins.push_back(unconnectedInput()); // unconnected
+
+        const Call result = call(block, ins, 0UZ);
+        expect(eq(marksOf(result.out), std::vector<std::uint8_t>{40U, 41U})) << "the connected input is published on its own";
+        expect(result.status == work::Status::OK) << "and the call is progress, not a stall";
+        expect(eq(block.status.n_records.value, std::vector<gr::Size_t>{0U, 2U, 0U})) << "a silent input is a zero count, not an absent one";
+
+        // an empty input is the idle case of the call, and it is not an error either
+        std::vector<InputSpan<Record>> idle;
+        idle.push_back(unconnectedInput());
+        idle.emplace_back(std::span<const Record>{});
+        idle.push_back(unconnectedInput());
+        const Call quiet = call(block, idle, 0UZ);
+        expect(eq(quiet.out.size(), 0UZ));
+        expect(quiet.status == work::Status::INSUFFICIENT_INPUT_ITEMS);
+        expect(eq(block.status.n_records.value, std::vector<gr::Size_t>{0U, 2U, 0U})) << "and it changes no count";
+    };
+
+    // A record states its outcome in its own metadata. A stage can also publish its reason as a tag, as the
+    // record-to-packet boundary does. The merge must keep that tag. The merge carries the failure ports, and the tag
+    // is part of the failure's record.
+    "a tag on a record travels with that record"_test = [] {
+        RecordMerge<std::uint8_t> block({{"n_inputs", gr::Size_t{2U}}});
+        block.init(block.progress);
+
+        const std::vector<std::uint8_t> firstMarks{50U, 51U};
+        const std::vector<std::uint8_t> secondMarks{60U};
+        const std::vector<Record>       first  = records(firstMarks);
+        const std::vector<Record>       second = records(secondMarks);
+
+        const std::vector<gr::Tag> firstTags{gr::Tag{1UZ, gr::property_map{{"discard_reason", std::string("crc_failed")}}}};
+        const std::vector<gr::Tag> secondTags{gr::Tag{0UZ, gr::property_map{{"discard_reason", std::string("no_frame")}}}};
+
+        std::vector<InputSpan<Record>> ins;
+        ins.emplace_back(std::span<const Record>(first), 0UZ, std::span<const gr::Tag>(firstTags));
+        ins.emplace_back(std::span<const Record>(second), 0UZ, std::span<const gr::Tag>(secondTags));
+
+        const Call result = call(block, ins, 0UZ);
+        expect(eq(result.out.size(), 3UZ));
+        expect(eq(result.tags.size(), 2UZ)) << "one tag per annotated record, and no more";
+        if (result.tags.size() == 2UZ) {
+            expect(eq(result.tags[0UZ].index, 1UZ)) << "record 1 of input 0 leaves at offset 1";
+            expect(eq(result.tags[1UZ].index, 2UZ)) << "record 0 of input 1 leaves after input 0's two";
+        }
+    };
+
+    "n_inputs is fixed once a port is connected"_test = [] {
+        RecordMerge<std::uint8_t> block({{"n_inputs", gr::Size_t{2U}}});
+        block.init(block.progress);
+        expect(eq(block.inputs.size(), 2UZ));
+        expect(eq(block.status.n_records.value.size(), 2UZ));
+        expect(block.set({{"n_inputs", gr::Size_t{4U}}}).has_value()) << "unconnected, the count still moves";
+        expect(eq(block.inputs.size(), 4UZ));
+        expect(eq(block.status.n_records.value.size(), 4UZ));
+    };
+
+    // The same properties through the scheduler and real ports. Three sources of different lengths feed one output.
+    // The counts are read from the block afterwards.
+    "three sources through the scheduler"_test = [] {
+        const std::vector<std::uint8_t> firstMarks{1U, 2U, 3U, 4U, 5U};
+        const std::vector<std::uint8_t> secondMarks{11U, 12U};
+        const std::vector<std::uint8_t> thirdMarks{21U, 22U, 23U};
+
+        gr::Graph graph;
+        auto&     sourceA = graph.emplaceBlock<RecordSource>();
+        auto&     sourceB = graph.emplaceBlock<RecordSource>();
+        auto&     sourceC = graph.emplaceBlock<RecordSource>();
+        sourceA._records  = records(firstMarks);
+        sourceB._records  = records(secondMarks);
+        sourceC._records  = records(thirdMarks);
+        auto& merge       = graph.emplaceBlock<RecordMerge<std::uint8_t>>({{"n_inputs", gr::Size_t{3U}}});
+        auto& collector   = graph.emplaceBlock<RecordCollector>();
+
+        expect(graph.connect(sourceA, "out"s, merge, "inputs#0"s).has_value());
+        expect(graph.connect(sourceB, "out"s, merge, "inputs#1"s).has_value());
+        expect(graph.connect(sourceC, "out"s, merge, "inputs#2"s).has_value());
+        expect(graph.connect<"out", "in">(merge, collector).has_value());
+
+        gr::scheduler::Simple scheduler;
+        expect(scheduler.exchange(std::move(graph)).has_value());
+        expect(scheduler.runAndWait().has_value());
+
+        const auto& merged = collector._records;
+        expect(eq(merged.size(), 10UZ)) << "every record of every source arrives, none dropped";
+        const std::vector<std::uint8_t> arrived = marksOf(merged);
+        for (const auto& source : {firstMarks, secondMarks, thirdMarks}) {
+            std::vector<std::uint8_t> seen;
+            for (const std::uint8_t mark : arrived) {
+                if (std::ranges::find(source, mark) != source.end()) {
+                    seen.push_back(mark);
+                }
+            }
+            expect(eq(seen, source)) << "one input's records keep their own order, whatever the interleaving";
+        }
+        expect(eq(merge.status.n_records.value, std::vector<gr::Size_t>{5U, 2U, 3U})) << "one count per input, in port order";
+    };
+}

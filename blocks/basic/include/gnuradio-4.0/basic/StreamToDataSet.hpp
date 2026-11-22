@@ -11,11 +11,16 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <format>
 #include <iterator>
 #include <optional>
+#include <print>
 #include <ranges>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace gr::blocks::basic {
@@ -46,6 +51,10 @@ StreamToDataSet output:
 * Publishes the merged tag as a normal output tag on the published DataSet.
 * Supports overlapping DataSets when starts and stops are processed in separate work calls.
 * If the stop matcher excludes the stop sample and n_post == 0, the stop tag closes the range but is not published as a sample tag.
+* With n_max == 0, a record that reaches n_ceiling samples closes and is published as it stands. Its meta_information carries "truncated" = true, and n_records_cut counts it. The pre-trigger samples a record takes are limited to n_ceiling as well. No record exceeds n_ceiling samples under n_max == 0. The default 2^24 is the largest count for which a float holds every time-axis index exactly.
+* With n_max == 0, a start that arrives while max_open_records records are held opens no record, and n_starts_refused counts it. The held records include closed ones not yet published. Memory under n_max == 0 is bounded by max_open_records * n_ceiling samples. The default of 8 is four times the two overlapping ranges of a Start1-Start2-Stop1-Stop2 sequence.
+* The block prints the nonzero counts of cut records and refused starts once, at stop().
+* With n_max != 0, a record full at n_max stays open until its stop arrives, and each further start opens another record.
 
 `filter` is written '[<start trigger name>/<ctx1>, <stop trigger name>/<ctx2>]'. The signal quantity and unit follow ISO
 80000-1:2022, such as 'voltage' and '[V]'.
@@ -66,16 +75,26 @@ StreamToDataSet output:
         A<gr::Size_t, Visible, Doc<"post-trigger samples">> n_post = 0U;
         A<gr::Size_t, Doc<"sample limit (0 = unlimited)">>  n_max  = 0U;
 
+        A<gr::Size_t, Doc<"StreamToDataSet: samples that close an open record under n_max 0">, Limits<Min<1U>>> n_ceiling        = 1U << 24U;
+        A<gr::Size_t, Doc<"StreamToDataSet: most records held at once under n_max 0">, Limits<Min<1U>>>         max_open_records = 8U;
+
         // signal description: the user sets each field, or a graph couples it to a tag key
         A<float, Unit<"Hz">, Doc<"sample rate">> sample_rate = 1.f;
         A<std::string, Doc<"signal name">>       signal_name;
         A<std::string, Doc<"signal quantity">>   signal_quantity;
         A<std::string, Doc<"signal unit">>       signal_unit;
 
-        GR_MAKE_REFLECTABLE(Settings, filter, n_pre, n_post, n_max, sample_rate, signal_name, signal_quantity, signal_unit);
+        GR_MAKE_REFLECTABLE(Settings, filter, n_pre, n_post, n_max, n_ceiling, max_open_records, sample_rate, signal_name, signal_quantity, signal_unit);
     } settings;
 
-    GR_MAKE_REFLECTABLE(StreamFilterImpl, in, out, settings);
+    struct Status {
+        A<std::uint64_t, Doc<"records closed at n_ceiling">>        n_records_cut    = 0U;
+        A<std::uint64_t, Doc<"starts refused at max_open_records">> n_starts_refused = 0U;
+
+        GR_MAKE_REFLECTABLE(Status, n_records_cut, n_starts_refused);
+    } status;
+
+    GR_MAKE_REFLECTABLE(StreamFilterImpl, in, out, settings, status);
 
     // internal trigger state
     HistoryBuffer<T>    _history{MIN_BUFFER_SIZE + settings.n_pre};
@@ -279,7 +298,9 @@ StreamToDataSet output:
         //    always add new DataSet when Start trigger is present
         property_map tmpFilterState;
         const auto [startTrigger, endTrigger, isSingleTrigger] = detectTrigger(matchedTag, tmpFilterState);
-        if (startTrigger) {
+        if (startTrigger && settings.n_max.value == 0UZ && _tempDataSets.size() >= static_cast<std::size_t>(settings.max_open_records.value)) {
+            ++status.n_starts_refused.value;
+        } else if (startTrigger) {
             _tempDataSets.emplace_back();
             initNewDataSet(_tempDataSets.back());
 
@@ -318,8 +339,9 @@ StreamToDataSet output:
 
                 // pre samples data accumulation
                 if (accState.isPreActive) {
-                    // no need to check for n_max here: n_pre + n_post <= n_max
-                    const std::size_t nPreSamplesToCopy = std::min(static_cast<std::size_t>(settings.n_pre.value), _history.size()); // partially write pre samples if not enough samples stored in HistoryBuffer
+                    // n_pre + n_post <= n_max holds under n_max, and n_ceiling limits the pre samples under n_max 0
+                    const std::size_t preLimit          = settings.n_max.value == 0UZ ? static_cast<std::size_t>(settings.n_ceiling.value) : static_cast<std::size_t>(settings.n_pre.value);
+                    const std::size_t nPreSamplesToCopy = std::min({static_cast<std::size_t>(settings.n_pre.value), preLimit, _history.size()}); // partially write pre samples if not enough samples stored in HistoryBuffer
                     const auto        historyEnd        = std::next(_history.cbegin(), static_cast<std::ptrdiff_t>(nPreSamplesToCopy));
                     ds.signal_values.insert(ds.signal_values.end(), std::make_reverse_iterator(historyEnd), std::make_reverse_iterator(_history.cbegin()));
                     fillAxisValues(ds, -static_cast<int>(nPreSamplesToCopy), nPreSamplesToCopy);
@@ -336,18 +358,19 @@ StreamToDataSet output:
                     }
                 }
 
-                std::size_t nNonPreSamplesCopied = 0UZ;
+                const std::size_t limit                = settings.n_max.value == 0UZ ? static_cast<std::size_t>(settings.n_ceiling.value) : static_cast<std::size_t>(settings.n_max.value);
+                const std::size_t room                 = limit > ds.signal_values.size() ? limit - ds.signal_values.size() : 0UZ;
+                std::size_t       nNonPreSamplesCopied = 0UZ;
                 if (!accState.isPostActive) { // normal data accumulation
-                    const std::size_t nSamplesToCopy = settings.n_max.value == 0UZ ? inSamples.size() : std::min(settings.n_max.value - ds.signal_values.size(), inSamples.size());
+                    const std::size_t nSamplesToCopy = std::min(room, inSamples.size());
                     if (nSamplesToCopy > 0) {
                         ds.signal_values.insert(ds.signal_values.end(), inSamples.begin(), inSamples.begin() + static_cast<std::ptrdiff_t>(nSamplesToCopy));
                         fillAxisValues(ds, static_cast<int>(accState.nSamples - accState.nPreSamples), nSamplesToCopy);
                         accState.nSamples += nSamplesToCopy;
                         nNonPreSamplesCopied += nSamplesToCopy;
                     }
-                } else {                                                                                                                           // post samples data accumulation
-                    const std::size_t nPostSamplesToCopy = settings.n_max.value == 0UZ ? std::min(accState.nPostSamplesRemain, inSamples.size()) : //
-                                                               std::min({settings.n_max.value - ds.signal_values.size(), accState.nPostSamplesRemain, inSamples.size()});
+                } else { // post samples data accumulation
+                    const std::size_t nPostSamplesToCopy = std::min({room, accState.nPostSamplesRemain, inSamples.size()});
                     if (nPostSamplesToCopy > 0) {
                         ds.signal_values.insert(ds.signal_values.end(), inSamples.begin(), std::next(inSamples.begin(), static_cast<std::ptrdiff_t>(nPostSamplesToCopy)));
                         fillAxisValues(ds, static_cast<int>(accState.nSamples - accState.nPreSamples), nPostSamplesToCopy);
@@ -365,6 +388,12 @@ StreamToDataSet output:
                             ds.timing_events[0].emplace_back(static_cast<std::ptrdiff_t>(accState.nSamples - nNonPreSamplesCopied + tag.index), tag.map);
                         }
                     }
+                }
+
+                if (settings.n_max.value == 0UZ && accState.isActive && ds.signal_values.size() >= limit) {
+                    accState.reset();
+                    ds.meta_information[0]["truncated"] = true;
+                    ++status.n_records_cut.value;
                 }
             }
         }
@@ -396,6 +425,20 @@ StreamToDataSet output:
         outSamples.publish(publishedCounter);
 
         return work::Status::OK;
+    }
+
+    void stop() {
+        std::string report;
+        const auto  append = [&report](std::string_view label, std::uint64_t count) {
+            if (count > 0ULL) {
+                std::format_to(std::back_inserter(report), "{}{}: {}", report.empty() ? "" : ", ", label, count);
+            }
+        };
+        append("records cut at n_ceiling", status.n_records_cut.value);
+        append("starts refused at max_open_records", status.n_starts_refused.value);
+        if (!report.empty()) {
+            std::println(stderr, "gr::blocks::basic::{} '{}': {}", streamOut ? "StreamFilter" : "StreamToDataSet", this->name, report);
+        }
     }
 
 private:

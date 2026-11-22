@@ -1,4 +1,6 @@
 set(GrBasicBlocks_HDRS
+    include/gnuradio-4.0/basic/ChunkReassembler.hpp
+    include/gnuradio-4.0/basic/ClockedDataSetToStream.hpp
     include/gnuradio-4.0/basic/ClockSource.hpp
     include/gnuradio-4.0/basic/ConverterBlocks.hpp
     include/gnuradio-4.0/basic/DataSetSource.hpp
@@ -8,6 +10,9 @@ set(GrBasicBlocks_HDRS
     include/gnuradio-4.0/basic/Decimators.hpp
     include/gnuradio-4.0/basic/DropTagKeys.hpp
     include/gnuradio-4.0/basic/FunctionGenerator.hpp
+    include/gnuradio-4.0/basic/GraphBridge.hpp
+    include/gnuradio-4.0/basic/Interleave.hpp
+    include/gnuradio-4.0/basic/IqTap.hpp
     include/gnuradio-4.0/basic/MessageDebug.hpp
     include/gnuradio-4.0/basic/NullSources.hpp
     include/gnuradio-4.0/basic/SampleDelay.hpp
@@ -15,6 +20,8 @@ set(GrBasicBlocks_HDRS
     include/gnuradio-4.0/basic/PacketToDataSet.hpp
     include/gnuradio-4.0/basic/RateProbe.hpp
     include/gnuradio-4.0/basic/RealToComplex.hpp
+    include/gnuradio-4.0/basic/RecordMerge.hpp
+    include/gnuradio-4.0/basic/RecordUtils.hpp
     include/gnuradio-4.0/basic/Selector.hpp
     include/gnuradio-4.0/basic/SignalGenerator.hpp
     include/gnuradio-4.0/basic/SkipHead.hpp
