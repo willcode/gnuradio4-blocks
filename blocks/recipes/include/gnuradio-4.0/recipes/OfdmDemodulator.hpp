@@ -1,0 +1,349 @@
+// Generated from blocks/recipes/OfdmDemodulator.yaml, the source of truth. Do not edit.
+// Regenerate with gr4-recipe-gen. qa_Recipes diffs this file against a fresh emission.
+#ifndef GNURADIO_RECIPES_OFDMDEMODULATOR_HPP
+#define GNURADIO_RECIPES_OFDMDEMODULATOR_HPP
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/Graph_yaml_importer.hpp>
+#include <gnuradio-4.0/PluginLoader.hpp>
+
+namespace gr::recipes {
+
+struct OfdmDemodulator {
+    struct Parameters {
+        // Required parameters are constructor arguments. Omitting one is a compile error.
+        // The loader enforces the same requirement at run time.
+        Parameters(std::uint32_t fft_len_, std::vector<std::int32_t> data_carriers_, std::vector<std::int32_t> pilot_carriers_, std::vector<float> pilot_symbols_, std::vector<float> sync_word_, std::uint32_t n_sync_, std::uint32_t frame_len_, std::vector<std::uint32_t> cp_len_, std::uint32_t preamble_cp_len_) : fft_len(std::move(fft_len_)), data_carriers(std::move(data_carriers_)), pilot_carriers(std::move(pilot_carriers_)), pilot_symbols(std::move(pilot_symbols_)), sync_word(std::move(sync_word_)), n_sync(std::move(n_sync_)), frame_len(std::move(frame_len_)), cp_len(std::move(cp_len_)), preamble_cp_len(std::move(preamble_cp_len_)) {}
+        std::uint32_t fft_len; // transform length and carriers per symbol, a power of two (required)
+        std::vector<std::int32_t> data_carriers; // signed logical carrier indices the output holds, in order (required)
+        std::vector<std::int32_t> pilot_carriers; // signed logical carrier indices the tracking reads (required)
+        std::vector<float> pilot_symbols; // pilot values as interleaved re,im (required)
+        std::vector<float> sync_word; // known sync symbol as interleaved re,im, one fft_len symbol (required)
+        std::uint32_t n_sync; // sync symbols at a frame's head, including the preamble (required)
+        std::uint32_t sync_index = std::uint32_t{1}; // index of the known symbol among the sync symbols
+        std::uint32_t frame_len; // data symbols per frame (required)
+        std::vector<std::uint32_t> cp_len; // prefix samples per symbol in the transmitter's own cycle (required)
+        std::uint32_t preamble_cp_len; // prefix length of the preamble symbol (required)
+        std::int32_t timing_offset = std::int32_t{0}; // signed bias of the cut in [-min(cp_len), 0], negative inside the prefix
+        float threshold = 0.6f; // timing metric level that starts a preamble plateau, in (0, 1)
+        float r_floor = 1e-09f; // minimum received energy for a trigger
+        std::uint32_t min_gap = std::uint32_t{1}; // dead time after a trigger, in symbols
+        std::string tracking = std::string("cpe"); // 'cpe', 'cpe_interp' or 'none'
+        float alpha = 0.1f; // single-pole coefficient of the per-carrier 'cpe_interp' update in (0, 1]
+    };
+
+    [[nodiscard]] static const gr::detail::YamlDefinitionsLoader::Definition& definition() {
+        static const gr::detail::YamlDefinitionsLoader::Definition kDefinition = [] {
+            gr::detail::YamlDefinitionsLoader::Definition def;
+            def.metadata.block_type = "gr::recipes::OfdmDemodulator";
+            gr::Tensor<gr::pmt::Value> t0;
+            gr::pmt::Value e1;
+            gr::property_map m2;
+            gr::Tensor<gr::pmt::Value> t3;
+            gr::pmt::Value e4;
+            gr::property_map m5;
+            m5[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("transform length and carriers per symbol, a power of two (required)"));
+            m5[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("fft_len"));
+            m5[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("uint32"));
+            e4 = gr::pmt::Value(std::move(m5));
+            t3.push_back(std::move(e4));
+            gr::pmt::Value e6;
+            gr::property_map m7;
+            m7[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("signed logical carrier indices the output holds, in order (required)"));
+            m7[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("data_carriers"));
+            m7[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("int32[]"));
+            e6 = gr::pmt::Value(std::move(m7));
+            t3.push_back(std::move(e6));
+            gr::pmt::Value e8;
+            gr::property_map m9;
+            m9[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("signed logical carrier indices the tracking reads (required)"));
+            m9[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("pilot_carriers"));
+            m9[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("int32[]"));
+            e8 = gr::pmt::Value(std::move(m9));
+            t3.push_back(std::move(e8));
+            gr::pmt::Value e10;
+            gr::property_map m11;
+            m11[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("pilot values as interleaved re,im (required)"));
+            m11[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("pilot_symbols"));
+            m11[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("float32[]"));
+            e10 = gr::pmt::Value(std::move(m11));
+            t3.push_back(std::move(e10));
+            gr::pmt::Value e12;
+            gr::property_map m13;
+            m13[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("known sync symbol as interleaved re,im, one fft_len symbol (required)"));
+            m13[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("sync_word"));
+            m13[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("float32[]"));
+            e12 = gr::pmt::Value(std::move(m13));
+            t3.push_back(std::move(e12));
+            gr::pmt::Value e14;
+            gr::property_map m15;
+            m15[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("sync symbols at a frame's head, including the preamble (required)"));
+            m15[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("n_sync"));
+            m15[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("uint32"));
+            e14 = gr::pmt::Value(std::move(m15));
+            t3.push_back(std::move(e14));
+            gr::pmt::Value e16;
+            gr::property_map m17;
+            m17[std::pmr::string("default")] = gr::pmt::Value(std::uint32_t{1});
+            m17[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("index of the known symbol among the sync symbols"));
+            m17[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("sync_index"));
+            m17[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("uint32"));
+            e16 = gr::pmt::Value(std::move(m17));
+            t3.push_back(std::move(e16));
+            gr::pmt::Value e18;
+            gr::property_map m19;
+            m19[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("data symbols per frame (required)"));
+            m19[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("frame_len"));
+            m19[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("uint32"));
+            e18 = gr::pmt::Value(std::move(m19));
+            t3.push_back(std::move(e18));
+            gr::pmt::Value e20;
+            gr::property_map m21;
+            m21[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("prefix samples per symbol in the transmitter's own cycle (required)"));
+            m21[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("cp_len"));
+            m21[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("uint32[]"));
+            e20 = gr::pmt::Value(std::move(m21));
+            t3.push_back(std::move(e20));
+            gr::pmt::Value e22;
+            gr::property_map m23;
+            m23[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("prefix length of the preamble symbol (required)"));
+            m23[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("preamble_cp_len"));
+            m23[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("uint32"));
+            e22 = gr::pmt::Value(std::move(m23));
+            t3.push_back(std::move(e22));
+            gr::pmt::Value e24;
+            gr::property_map m25;
+            m25[std::pmr::string("default")] = gr::pmt::Value(std::int32_t{0});
+            m25[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("signed bias of the cut in [-min(cp_len), 0], negative inside the prefix"));
+            m25[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("timing_offset"));
+            m25[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("int32"));
+            e24 = gr::pmt::Value(std::move(m25));
+            t3.push_back(std::move(e24));
+            gr::pmt::Value e26;
+            gr::property_map m27;
+            m27[std::pmr::string("default")] = gr::pmt::Value(0.6f);
+            m27[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("timing metric level that starts a preamble plateau, in (0, 1)"));
+            m27[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("threshold"));
+            m27[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("float32"));
+            e26 = gr::pmt::Value(std::move(m27));
+            t3.push_back(std::move(e26));
+            gr::pmt::Value e28;
+            gr::property_map m29;
+            m29[std::pmr::string("default")] = gr::pmt::Value(1e-09f);
+            m29[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("minimum received energy for a trigger"));
+            m29[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("r_floor"));
+            m29[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("float32"));
+            e28 = gr::pmt::Value(std::move(m29));
+            t3.push_back(std::move(e28));
+            gr::pmt::Value e30;
+            gr::property_map m31;
+            m31[std::pmr::string("default")] = gr::pmt::Value(std::uint32_t{1});
+            m31[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("dead time after a trigger, in symbols"));
+            m31[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("min_gap"));
+            m31[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("uint32"));
+            e30 = gr::pmt::Value(std::move(m31));
+            t3.push_back(std::move(e30));
+            gr::pmt::Value e32;
+            gr::property_map m33;
+            m33[std::pmr::string("default")] = gr::pmt::Value(std::pmr::string("cpe"));
+            m33[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("'cpe', 'cpe_interp' or 'none'"));
+            m33[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("tracking"));
+            m33[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("string"));
+            e32 = gr::pmt::Value(std::move(m33));
+            t3.push_back(std::move(e32));
+            gr::pmt::Value e34;
+            gr::property_map m35;
+            m35[std::pmr::string("default")] = gr::pmt::Value(0.1f);
+            m35[std::pmr::string("doc")] = gr::pmt::Value(std::pmr::string("single-pole coefficient of the per-carrier 'cpe_interp' update in (0, 1]"));
+            m35[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("alpha"));
+            m35[std::pmr::string("type")] = gr::pmt::Value(std::pmr::string("float32"));
+            e34 = gr::pmt::Value(std::move(m35));
+            t3.push_back(std::move(e34));
+            m2[std::pmr::string("exported_parameters")] = gr::pmt::Value(std::move(t3));
+            gr::property_map m36;
+            gr::Tensor<gr::pmt::Value> t37;
+            gr::pmt::Value e38;
+            gr::property_map m39;
+            m39[std::pmr::string("id")] = gr::pmt::Value(std::pmr::string("gr::blocks::ofdm::SchmidlCoxSync"));
+            gr::property_map m40;
+            m40[std::pmr::string("cp_len")] = gr::pmt::Value(std::pmr::string("=preamble_cp_len"));
+            m40[std::pmr::string("fft_len")] = gr::pmt::Value(std::pmr::string("=fft_len"));
+            m40[std::pmr::string("min_gap")] = gr::pmt::Value(std::pmr::string("=min_gap"));
+            m40[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("sync"));
+            m40[std::pmr::string("r_floor")] = gr::pmt::Value(std::pmr::string("=r_floor"));
+            m40[std::pmr::string("threshold")] = gr::pmt::Value(std::pmr::string("=threshold"));
+            m39[std::pmr::string("parameters")] = gr::pmt::Value(std::move(m40));
+            e38 = gr::pmt::Value(std::move(m39));
+            t37.push_back(std::move(e38));
+            gr::pmt::Value e41;
+            gr::property_map m42;
+            m42[std::pmr::string("id")] = gr::pmt::Value(std::pmr::string("gr::blocks::ofdm::CpRemove"));
+            gr::property_map m43;
+            m43[std::pmr::string("cp_len")] = gr::pmt::Value(std::pmr::string("=cp_len"));
+            m43[std::pmr::string("fft_len")] = gr::pmt::Value(std::pmr::string("=fft_len"));
+            m43[std::pmr::string("frame_len")] = gr::pmt::Value(std::pmr::string("=frame_len"));
+            m43[std::pmr::string("n_sync")] = gr::pmt::Value(std::pmr::string("=n_sync"));
+            m43[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("prefix"));
+            m43[std::pmr::string("timing_offset")] = gr::pmt::Value(std::pmr::string("=timing_offset"));
+            m42[std::pmr::string("parameters")] = gr::pmt::Value(std::move(m43));
+            e41 = gr::pmt::Value(std::move(m42));
+            t37.push_back(std::move(e41));
+            gr::pmt::Value e44;
+            gr::property_map m45;
+            m45[std::pmr::string("id")] = gr::pmt::Value(std::pmr::string("gr::blocks::ofdm::ChannelEqualizer"));
+            gr::property_map m46;
+            m46[std::pmr::string("alpha")] = gr::pmt::Value(std::pmr::string("=alpha"));
+            m46[std::pmr::string("data_carriers")] = gr::pmt::Value(std::pmr::string("=data_carriers"));
+            m46[std::pmr::string("fft_len")] = gr::pmt::Value(std::pmr::string("=fft_len"));
+            m46[std::pmr::string("n_sync")] = gr::pmt::Value(std::pmr::string("=n_sync"));
+            m46[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("equalizer"));
+            m46[std::pmr::string("pilot_carriers")] = gr::pmt::Value(std::pmr::string("=pilot_carriers"));
+            m46[std::pmr::string("pilot_symbols")] = gr::pmt::Value(std::pmr::string("=pilot_symbols"));
+            m46[std::pmr::string("sync_index")] = gr::pmt::Value(std::pmr::string("=sync_index"));
+            m46[std::pmr::string("sync_word")] = gr::pmt::Value(std::pmr::string("=sync_word"));
+            m46[std::pmr::string("tracking")] = gr::pmt::Value(std::pmr::string("=tracking"));
+            m45[std::pmr::string("parameters")] = gr::pmt::Value(std::move(m46));
+            e44 = gr::pmt::Value(std::move(m45));
+            t37.push_back(std::move(e44));
+            m36[std::pmr::string("blocks")] = gr::pmt::Value(std::move(t37));
+            gr::Tensor<gr::pmt::Value> t47;
+            gr::pmt::Value e48;
+            gr::Tensor<gr::pmt::Value> t49;
+            gr::pmt::Value e50;
+            e50 = gr::pmt::Value(std::pmr::string("sync"));
+            t49.push_back(std::move(e50));
+            gr::pmt::Value e51;
+            e51 = gr::pmt::Value(std::int64_t{0});
+            t49.push_back(std::move(e51));
+            gr::pmt::Value e52;
+            e52 = gr::pmt::Value(std::pmr::string("prefix"));
+            t49.push_back(std::move(e52));
+            gr::pmt::Value e53;
+            e53 = gr::pmt::Value(std::int64_t{0});
+            t49.push_back(std::move(e53));
+            e48 = gr::pmt::Value(std::move(t49));
+            t47.push_back(std::move(e48));
+            gr::pmt::Value e54;
+            gr::Tensor<gr::pmt::Value> t55;
+            gr::pmt::Value e56;
+            e56 = gr::pmt::Value(std::pmr::string("prefix"));
+            t55.push_back(std::move(e56));
+            gr::pmt::Value e57;
+            e57 = gr::pmt::Value(std::int64_t{0});
+            t55.push_back(std::move(e57));
+            gr::pmt::Value e58;
+            e58 = gr::pmt::Value(std::pmr::string("equalizer"));
+            t55.push_back(std::move(e58));
+            gr::pmt::Value e59;
+            e59 = gr::pmt::Value(std::int64_t{0});
+            t55.push_back(std::move(e59));
+            e54 = gr::pmt::Value(std::move(t55));
+            t47.push_back(std::move(e54));
+            m36[std::pmr::string("connections")] = gr::pmt::Value(std::move(t47));
+            gr::Tensor<gr::pmt::Value> t60;
+            gr::pmt::Value e61;
+            gr::Tensor<gr::pmt::Value> t62;
+            gr::pmt::Value e63;
+            e63 = gr::pmt::Value(std::pmr::string("sync"));
+            t62.push_back(std::move(e63));
+            gr::pmt::Value e64;
+            e64 = gr::pmt::Value(std::pmr::string("INPUT"));
+            t62.push_back(std::move(e64));
+            gr::pmt::Value e65;
+            e65 = gr::pmt::Value(std::pmr::string("in"));
+            t62.push_back(std::move(e65));
+            gr::pmt::Value e66;
+            e66 = gr::pmt::Value(std::pmr::string("in"));
+            t62.push_back(std::move(e66));
+            e61 = gr::pmt::Value(std::move(t62));
+            t60.push_back(std::move(e61));
+            gr::pmt::Value e67;
+            gr::Tensor<gr::pmt::Value> t68;
+            gr::pmt::Value e69;
+            e69 = gr::pmt::Value(std::pmr::string("equalizer"));
+            t68.push_back(std::move(e69));
+            gr::pmt::Value e70;
+            e70 = gr::pmt::Value(std::pmr::string("OUTPUT"));
+            t68.push_back(std::move(e70));
+            gr::pmt::Value e71;
+            e71 = gr::pmt::Value(std::pmr::string("out"));
+            t68.push_back(std::move(e71));
+            gr::pmt::Value e72;
+            e72 = gr::pmt::Value(std::pmr::string("out"));
+            t68.push_back(std::move(e72));
+            e67 = gr::pmt::Value(std::move(t68));
+            t60.push_back(std::move(e67));
+            gr::pmt::Value e73;
+            gr::Tensor<gr::pmt::Value> t74;
+            gr::pmt::Value e75;
+            e75 = gr::pmt::Value(std::pmr::string("equalizer"));
+            t74.push_back(std::move(e75));
+            gr::pmt::Value e76;
+            e76 = gr::pmt::Value(std::pmr::string("OUTPUT"));
+            t74.push_back(std::move(e76));
+            gr::pmt::Value e77;
+            e77 = gr::pmt::Value(std::pmr::string("channel"));
+            t74.push_back(std::move(e77));
+            gr::pmt::Value e78;
+            e78 = gr::pmt::Value(std::pmr::string("channel"));
+            t74.push_back(std::move(e78));
+            e73 = gr::pmt::Value(std::move(t74));
+            t60.push_back(std::move(e73));
+            m36[std::pmr::string("exported_ports")] = gr::pmt::Value(std::move(t60));
+            m2[std::pmr::string("graph")] = gr::pmt::Value(std::move(m36));
+            m2[std::pmr::string("id")] = gr::pmt::Value(std::pmr::string("SUBGRAPH"));
+            gr::property_map m79;
+            m79[std::pmr::string("name")] = gr::pmt::Value(std::pmr::string("ofdm_demodulator"));
+            m2[std::pmr::string("parameters")] = gr::pmt::Value(std::move(m79));
+            e1 = gr::pmt::Value(std::move(m2));
+            t0.push_back(std::move(e1));
+            def.definition[std::pmr::string("blocks")] = gr::pmt::Value(std::move(t0));
+            gr::property_map m80;
+            m80[std::pmr::string("block_type")] = gr::pmt::Value(std::pmr::string("gr::recipes::OfdmDemodulator"));
+            m80[std::pmr::string("plugin_author")] = gr::pmt::Value(std::pmr::string("gnuradio4 recipes"));
+            m80[std::pmr::string("plugin_license")] = gr::pmt::Value(std::pmr::string("MIT"));
+            m80[std::pmr::string("plugin_name")] = gr::pmt::Value(std::pmr::string("GrRecipes"));
+            m80[std::pmr::string("plugin_version")] = gr::pmt::Value(std::pmr::string("2026-09-02"));
+            def.definition[std::pmr::string("definition_metadata")] = gr::pmt::Value(std::move(m80));
+            return def;
+        }();
+        return kDefinition;
+    }
+
+    // Builds the composite through the loader's instantiation path and adds it to `graph`.
+    // The bindings attach as they do in the loader, and live parameter changes behave the same.
+    // No YAML is parsed and no file is read.
+    static std::shared_ptr<gr::BlockModel> emplace(gr::Graph& graph, Parameters parameters) {
+        gr::property_map values;
+        values[std::pmr::string("fft_len")] = parameters.fft_len;
+        values[std::pmr::string("data_carriers")] = parameters.data_carriers;
+        values[std::pmr::string("pilot_carriers")] = parameters.pilot_carriers;
+        values[std::pmr::string("pilot_symbols")] = parameters.pilot_symbols;
+        values[std::pmr::string("sync_word")] = parameters.sync_word;
+        values[std::pmr::string("n_sync")] = parameters.n_sync;
+        values[std::pmr::string("sync_index")] = parameters.sync_index;
+        values[std::pmr::string("frame_len")] = parameters.frame_len;
+        values[std::pmr::string("cp_len")] = parameters.cp_len;
+        values[std::pmr::string("preamble_cp_len")] = parameters.preamble_cp_len;
+        values[std::pmr::string("timing_offset")] = parameters.timing_offset;
+        values[std::pmr::string("threshold")] = parameters.threshold;
+        values[std::pmr::string("r_floor")] = parameters.r_floor;
+        values[std::pmr::string("min_gap")] = parameters.min_gap;
+        values[std::pmr::string("tracking")] = std::pmr::string(parameters.tracking);
+        values[std::pmr::string("alpha")] = parameters.alpha;
+        auto composite = gr::detail::instantiateBlockFromYamlDefinition(gr::globalPluginLoader(), definition(), values);
+        if (!composite.has_value()) {
+            return nullptr;
+        }
+        return graph.addBlock(*composite);
+    }
+};
+
+} // namespace gr::recipes
+
+#endif // GNURADIO_RECIPES_OFDMDEMODULATOR_HPP

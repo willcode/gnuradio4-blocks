@@ -1,0 +1,84 @@
+# The recipe index. The YAML definitions loader reads this file to learn which recipe definitions this directory
+# ships. A loader ignores a recipe that is missing from the index, even when its file is present.
+#
+# The `modified` stamp records when a definition last changed. A loader reads each definition from disk at every
+# load. An edit reaches the generator and the tests at once, and the stamp gates nothing. Bump the stamp with every
+# edit anyway. A remote catalog of these recipes is served against it. It also records the definition's age for a
+# reader.
+assets:
+  - file: AfskDemod.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::AfskDemod
+  - file: CcsdsConcatenatedFrames.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::CcsdsConcatenatedFrames
+  - file: CcsdsRsFrames.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::CcsdsRsFrames
+  - file: BpskDemod.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::BpskDemod
+  - file: BpskFrontEnd.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::BpskFrontEnd
+  - file: DbpskDemod.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::DbpskDemod
+  - file: FskDemodAudio.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::FskDemodAudio
+  - file: FskDemodDcBlock.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::FskDemodDcBlock
+  - file: HdlcDeframe.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::HdlcDeframe
+  - file: FskDemod.yaml
+    created: "2026-08-31-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::FskDemod
+  - file: KissFileWrite.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::KissFileWrite
+  - file: KissFileRead.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::KissFileRead
+  - file: KissServe.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::KissServe
+  - file: KissStreamDecode.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::KissStreamDecode
+  - file: NbfmDemod.yaml
+    created: "2026-08-28-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::NbfmDemod
+  - file: OfdmDemodulator.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::OfdmDemodulator
+  - file: OfdmModulator.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::OfdmModulator
+  - file: SampleClockOffset.yaml
+    created: "2026-08-31-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::SampleClockOffset
+  - file: WbfmMonoDemod.yaml
+    created: "2026-09-02-00:00:00"
+    modified: "2026-09-30-00:00:00"
+    block_type: gr::recipes::WbfmMonoDemod
