@@ -14,7 +14,11 @@ install(
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/gnuradio-4.0"
   ${GrFileIo_INSTALL_EXCLUDE})
 
-set(GrFileIoBlocks_HDRS include/gnuradio-4.0/fileio/BasicFileIo.hpp include/gnuradio-4.0/fileio/WavBlocks.hpp)
+set(GrFileIoBlocks_HDRS
+    include/gnuradio-4.0/fileio/BasicFileIo.hpp
+    include/gnuradio-4.0/fileio/PacketFileSink.hpp
+    include/gnuradio-4.0/fileio/SigMfIo.hpp
+    include/gnuradio-4.0/fileio/WavBlocks.hpp)
 set(GrFileIoBlocks_UNREGISTERED_HDRS "")
 if(WIN32)
   # gr_add_block_library generates block registration code from the files in HEADERS. To catch a header someone forgot
@@ -39,4 +43,8 @@ gr_add_block_library(
 
 if(TARGET gnuradio4::GrFileIoBlocksShared AND ENABLE_TESTING)
   add_subdirectory(test)
+endif()
+
+if(ENABLE_EXAMPLES)
+  add_subdirectory(bench)
 endif()

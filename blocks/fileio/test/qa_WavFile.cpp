@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -657,4 +658,12 @@ const boost::ut::suite<"WAV file blocks"> _wavFileTests = [] {
     };
 };
 
-int main() { return boost::ut::cfg<boost::ut::override>.run(); }
+// The unit-test runner holds a case's report until the case ends and prints the suite summary only when the
+// runner is torn down, after main() returns, so a crash leaves nothing behind. Naming every finished case on
+// an unbuffered stdout pins a crash to the case that follows the last line printed, and reporting the summary
+// from run() puts it out before the process tears its statics down.
+int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    boost::ut::detail::cfg::show_successful_tests = true;
+    return boost::ut::cfg<boost::ut::override>.run({.report_errors = true});
+}

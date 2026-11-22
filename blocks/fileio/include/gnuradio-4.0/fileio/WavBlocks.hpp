@@ -23,6 +23,7 @@
 #include <format>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -220,6 +221,9 @@ and `trigger_name` is emitted at the start of each file.
     std::size_t                               _partialSampleSize{0U};
     bool                                      _formatTagPending{true};
     std::size_t                               _fileBytes{0U}; // 0 when the file size cannot be read
+    // stop() runs on whichever thread requests it, which can be another thread's processBulk() call
+    // waiting inside the header drain; the reader handle is therefore only ever replaced under this
+    std::mutex _readerMutex;
 
     using gr::Block<WavSource<T>>::Block;
 
@@ -231,7 +235,7 @@ and `trigger_name` is emitted at the start of each file.
     }
 
     void resetFileState() {
-        _reader          = {};
+        replaceReader({});
         _headerParsed    = false;
         _readerFinalSeen = false;
         _readerActive    = false;
@@ -256,8 +260,11 @@ and `trigger_name` is emitted at the start of each file.
 
     // Throws when there is nothing to read. That is when the uri names no local file, when, in multi mode, the directory
     // cannot be listed or no file name in it holds the base name, or when the reader cannot open the file. A failure the
-    // reader meets later and a header that is not valid WAV end the stream with ERROR during the run.
+    // reader meets later and a header that is not valid WAV end the stream with ERROR during the run. On the main WASM
+    // thread start() reads no header: `sample_rate` and `num_channels` read 0 until the first processBulk() call, and a
+    // file the reader cannot open ends the run with ERROR.
     void start() {
+        resetFileState();
         publishFormat(0.f, 0U);
         _filesToRead.clear();
 
@@ -291,15 +298,14 @@ and `trigger_name` is emitted at the start of each file.
         if (auto opened = openFile(); !opened) {
             throw gr::exception(opened.error().message, opened.error().sourceLocation);
         }
-        // the reader's first message comes after it opens the file; an error in it refuses the start
-        if (const auto error = pollHeader(true)) {
-            throw gr::exception(error->message, error->sourceLocation);
-        }
     }
 
+    // Canceling wakes a header drain that is waiting inside the reader and ends the reader's own
+    // work, and it leaves the handle that drain is holding valid. The state a fresh run needs is
+    // reset by start(), which runs on the thread that owns it.
     void stop() {
+        std::lock_guard guard(_readerMutex);
         _reader.cancel();
-        resetFileState();
     }
 
     [[nodiscard]] gr::work::Status processBulk(gr::OutputSpanLike auto& outSpan) {
@@ -310,6 +316,13 @@ and `trigger_name` is emitted at the start of each file.
         if (_failed) {
             outSpan.publish(0U);
             return gr::work::Status::ERROR;
+        }
+
+        // a reader canceled from outside means the graph is stopping: report the stream as ended
+        // rather than as the truncation the half-read file would otherwise look like
+        if (_reader.cancelRequested()) {
+            outSpan.publish(0U);
+            return gr::work::Status::DONE;
         }
 
         auto                       output    = std::span<T>(outSpan);
@@ -459,6 +472,11 @@ and `trigger_name` is emitted at the start of each file.
     }
 
 private:
+    void replaceReader(gr::algorithm::fileio::Reader reader) {
+        std::lock_guard guard(_readerMutex);
+        _reader = std::move(reader);
+    }
+
     void openNextFile() {
         if (_nextFile == _filesToRead.end()) {
             return;
@@ -489,9 +507,20 @@ private:
         if (!readerExp) {
             return std::unexpected(readerExp.error());
         }
-        _reader       = std::move(readerExp.value());
+        replaceReader(std::move(readerExp.value()));
         _readerActive = true;
         ++_nextFile;
+
+        // On the main WASM thread the reader cannot be waited for. openFile() returns before the header, and
+        // processBulk() reads the header and reports a file the reader cannot open.
+        if (gr::algorithm::fileio::isWebAssembly() && gr::algorithm::fileio::isMainThread()) {
+            return {};
+        }
+        // the reader's first message follows its open; an error in it refuses the file with the reader's reason
+        if (const auto error = pollHeader(true)) {
+            return std::unexpected(*error);
+        }
+        parseHeaderSync();
         return {};
     }
 
@@ -518,6 +547,41 @@ private:
             },
             std::numeric_limits<std::size_t>::max(), wait);
         return error;
+    }
+
+    /// Drains the reader up to and including the `fmt ` and `data` chunks before returning, so `sample_rate`
+    /// and `num_channels` carry the decoded file's own values from the moment the file is open. The body of the file streams through the same asynchronous
+    /// reader afterward; only the header portion blocks here, on the reader's own `wait()` rather than a spin,
+    /// the way `Reader::get()` drains a whole stream. A canceled reader ends the drain: its `wait()` returns
+    /// at once with nothing to poll, so the loop would otherwise spin for as long as the graph took to stop.
+    void parseHeaderSync() {
+        while (!_failed && !_headerParsed && !_reader.cancelRequested()) {
+            const auto error = pollHeader(true);
+
+            // a cancel that lands while this poll is waiting drops the reader's queued bytes and ends it
+            // with an empty final message, which is indistinguishable here from a file that stops before
+            // its data chunk; the graph is stopping, so leave the header unparsed rather than report it
+            if (_reader.cancelRequested()) {
+                return;
+            }
+
+            if (error) {
+                fail("WavSource::openNextFile()", *error);
+                return;
+            }
+
+            auto headerParsedExp = tryParseHeader();
+            if (!headerParsedExp) {
+                fail("WavSource::openNextFile()", headerParsedExp.error());
+                return;
+            }
+            _headerParsed = *headerParsedExp;
+
+            if (!_headerParsed && _readerFinalSeen) {
+                fail("WavSource::openNextFile()", gr::Error("WAV stream ended before data chunk"));
+                return;
+            }
+        }
     }
 
     [[nodiscard]] gr::work::Status finishCurrentFile() {

@@ -184,6 +184,48 @@ gr_add_graph_test(
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrBasicBlocksShared>)
 
+# a two-channel recording written through Interleave, then read back through Deinterleave
+set(_interleaveRecording "${CMAKE_CURRENT_BINARY_DIR}/interleave-two-channel")
+gr_add_graph_test(
+  graph_basic_interleave_sigmf_write
+  graphs/interleave-sigmf-write.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>
+  $<TARGET_FILE_DIR:GrFileIoBlocksShared>
+  SET
+  "recorder.file_name=${_interleaveRecording}")
+gr_add_graph_test(
+  graph_basic_deinterleave_sigmf_read
+  graphs/deinterleave-sigmf-read.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>
+  $<TARGET_FILE_DIR:GrFileIoBlocksShared>
+  SET
+  "player.file_name=${_interleaveRecording}")
+gr_add_graph_test(
+  graph_basic_deinterleave_count_mismatch
+  graphs/deinterleave-count-mismatch.yaml
+  WILL_FAIL
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>
+  $<TARGET_FILE_DIR:GrFileIoBlocksShared>
+  SET
+  "player.file_name=${_interleaveRecording}")
+# The two reading cases and the metadata check read the recording the write case makes. gr_add_graph_test registers the
+# write case only where it finds rungraph.
+if(TEST graph_basic_interleave_sigmf_write)
+  set_tests_properties(graph_basic_deinterleave_sigmf_read graph_basic_deinterleave_count_mismatch
+                       PROPERTIES DEPENDS graph_basic_interleave_sigmf_write)
+  add_test(NAME graph_basic_interleave_sigmf_meta COMMAND grep -Eq "\"core:num_channels\": *2([^0-9]|$)"
+                                                          "${_interleaveRecording}.sigmf-meta")
+  set_tests_properties(
+    graph_basic_interleave_sigmf_meta
+    PROPERTIES DEPENDS
+               graph_basic_interleave_sigmf_write
+               LABELS
+               graph)
+endif()
+
 # SampleDelay forwards the tags it holds past its last output at the end-of-stream index
 gr_add_graph_test(
   graph_basic_sample_delay_end_tags
