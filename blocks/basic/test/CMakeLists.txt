@@ -34,6 +34,8 @@ gr_pin_test_optimization(qa_IqCorrection BUILD_TYPE)
 target_link_libraries(qa_IqCorrection PRIVATE gr-sync)
 add_basic_test(qa_IqTap)
 add_basic_test(qa_TriggerBlocks)
+# the skipped visual case draws its two streams through ImChartMonitor
+target_link_libraries(qa_TriggerBlocks PRIVATE gnuradio-imchart)
 add_basic_test(qa_Decimators)
 add_basic_test(qa_RealToComplex)
 add_basic_test(qa_Throttle)

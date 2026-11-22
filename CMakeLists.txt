@@ -254,7 +254,7 @@ if(ENABLE_TESTING)
     add_test(
       NAME qa_PluginInitSymbols
       COMMAND
-        ${CMAKE_COMMAND} -DPLUGIN_ROOT=${CMAKE_BINARY_DIR}/blocks -DNM_EXECUTABLE=${GR4_NM_EXECUTABLE}
+        ${CMAKE_COMMAND} -DPLUGIN_ROOT=${CMAKE_BINARY_DIR} -DNM_EXECUTABLE=${GR4_NM_EXECUTABLE}
         -DLIBRARY_SUFFIX=${CMAKE_SHARED_LIBRARY_SUFFIX} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckPluginSymbols.cmake)
   endif()
 endif()
@@ -263,6 +263,8 @@ add_subdirectory(bench)
 # the library comes first: its benchmarks use add_benchmark from bench/
 add_subdirectory(library)
 add_subdirectory(blocks)
+# the text-mode charts, canvas and graph drawing and the ImChartMonitor block
+add_subdirectory(tools/imchart)
 
 set(GR4_EXPORT_NAME gnuradio4Targets)
 set(GR4_CMAKE_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/gnuradio4Blocks")

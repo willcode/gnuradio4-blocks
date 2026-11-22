@@ -1,0 +1,31 @@
+# Spellings this tree does not change, for tools/us-english-scan.py.
+#
+# Everything we have written since upstream/main is US English. Text we inherited is not
+# retrofitted. Each line is a path glob, or a path glob and the word it exempts.
+#
+# This file names British spellings, so it exempts itself.
+.us-english-allowlist
+
+# Upstream's ImChart, ImCanvas and ImGraph text, moved unchanged from library/algorithm to
+# tools/imchart; the mountain-range suite name came with it from qa_SvdFilter.cpp.
+tools/imchart/include/gnuradio-4.0/algorithm/ImCanvas.hpp:normalise
+tools/imchart/include/gnuradio-4.0/algorithm/ImCanvas.hpp:colour
+tools/imchart/include/gnuradio-4.0/algorithm/ImCanvas.hpp:colours
+tools/imchart/include/gnuradio-4.0/algorithm/ImCanvas.hpp:grey
+tools/imchart/include/gnuradio-4.0/algorithm/ImChart.hpp:visualisation
+tools/imchart/include/gnuradio-4.0/algorithm/ImChart.hpp:customisation
+tools/imchart/include/gnuradio-4.0/algorithm/ImChart.hpp:initialise
+tools/imchart/include/gnuradio-4.0/algorithm/ImChart.hpp:colour
+tools/imchart/include/gnuradio-4.0/algorithm/ImChart.hpp:centred
+tools/imchart/include/gnuradio-4.0/algorithm/ImGraph.hpp:colour
+tools/imchart/include/gnuradio-4.0/algorithm/ImGraph.hpp:initialise
+tools/imchart/include/gnuradio-4.0/algorithm/ImGraph.hpp:normalise
+tools/imchart/include/gnuradio-4.0/algorithm/ImGraph.hpp:optimise
+tools/imchart/include/gnuradio-4.0/algorithm/ImGraph.hpp:centred
+tools/imchart/include/gnuradio-4.0/algorithm/ImGraph.hpp:neighbours
+tools/imchart/test/qa_ImCanvas.cpp:colour
+tools/imchart/test/qa_ImCanvas.cpp:colourhsv
+tools/imchart/test/qa_ImChart.cpp:centre
+tools/imchart/test/qa_ImChart.cpp:visualisation
+tools/imchart/test/qa_ImGraph.cpp:colour
+tools/imchart/test/qa_ImGraph.cpp:colouring

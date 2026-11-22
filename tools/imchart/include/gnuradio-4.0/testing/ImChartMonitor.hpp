@@ -8,7 +8,7 @@
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/HistoryBuffer.hpp>
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
-#include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetDraw.hpp>
 
 #include <format>
 #include <gnuradio-4.0/meta/formatter.hpp>

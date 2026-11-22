@@ -15,7 +15,6 @@ gr_add_block_library(
   ${GR4_BLOCK_STATIC_LIBRARY}
   HEADERS
   include/gnuradio-4.0/testing/NullSources.hpp
-  include/gnuradio-4.0/testing/ImChartMonitor.hpp
   include/gnuradio-4.0/testing/TagMonitors.hpp
   include/gnuradio-4.0/testing/Delay.hpp
   include/gnuradio-4.0/testing/GraphTestBlocks.hpp

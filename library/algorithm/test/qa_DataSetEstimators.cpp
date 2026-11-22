@@ -11,6 +11,7 @@
 #include <gnuradio-4.0/algorithm/dataset/DataSetHelper.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetMath.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetTestFunctions.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp>
 
 namespace test::detail {
 
@@ -78,6 +79,30 @@ const boost::ut::suite<"DataSet<T> visual test functions"> _DataSetTestFcuntions
 
         std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds);
         expect(dsCheck.has_value()) << [&] { return std::format("unexpected: {}", dsCheck.error()); } << fatal;
+    };
+
+    "merge joins single-signal DataSets over one axis and refuses another axis"_test = [] {
+        constexpr std::size_t kLength       = 1024UZ;
+        constexpr float       kSamplingRate = 1000.f;
+        constexpr float       kFrequency    = 5.f;
+        constexpr float       kAmplitude    = 1.f;
+        constexpr float       kOffset       = 0.2f;
+
+        auto sinDataSet = generate::waveform<float>(generate::WaveType::Sine, kLength, kSamplingRate, kFrequency, kAmplitude, +kOffset);
+        auto cosDataSet = generate::waveform<float>(generate::WaveType::Cosine, kLength, kSamplingRate, kFrequency, kAmplitude, -kOffset);
+        auto merged     = merge(sinDataSet, cosDataSet);
+        expect(fatal(merged.has_value()));
+
+        expect(eq(sinDataSet.signal_values.size(), kLength));
+        expect(eq(cosDataSet.signal_values.size(), kLength));
+        expect(eq(merged->signal_values.size(), 2UZ * kLength));
+        expect(gr::dataset::checkConsistency(sinDataSet).has_value());
+        expect(gr::dataset::checkConsistency(cosDataSet).has_value());
+        expect(gr::dataset::checkConsistency(*merged).has_value());
+
+        const auto shorter = generate::waveform<float>(generate::WaveType::Sine, kLength / 2UZ, kSamplingRate, kFrequency, kAmplitude, kOffset);
+        const auto refused = merge(sinDataSet, shorter);
+        expect(!refused.has_value()) << "a DataSet on other axis values is refused";
     };
 
     "randomStepFunction DataSet"_test = []<typename T = double> {

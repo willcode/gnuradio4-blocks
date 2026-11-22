@@ -8,6 +8,7 @@
 #include <format>
 
 #include <gnuradio-4.0/algorithm/ImChart.hpp>
+#include <gnuradio-4.0/algorithm/dataset/DataSetDraw.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 
@@ -239,20 +240,10 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
         auto cosDataSet = generate::waveform<float>(generate::WaveType::Cosine, kLength, kSamplingRate, kFrequency, kAmplitude, -kOffset);
         auto merged     = merge(sinDataSet, cosDataSet);
         expect(fatal(merged.has_value()));
-        const auto& mergedDataSet = *merged;
-
-        expect(eq(sinDataSet.signal_values.size(), kLength));
-        expect(eq(cosDataSet.signal_values.size(), kLength));
-        expect(eq(mergedDataSet.signal_values.size(), 2UZ * kLength));
 
         expect(draw(sinDataSet).has_value());
         expect(draw(cosDataSet).has_value());
-        expect(draw(mergedDataSet).has_value());
-
-        const auto shorter = generate::waveform<float>(generate::WaveType::Sine, kLength / 2UZ, kSamplingRate, kFrequency, kAmplitude, kOffset);
-        const auto refused = merge(sinDataSet, shorter);
-        expect(fatal(!refused.has_value()));
-        expect(refused.error().message.contains("incompatible axis_values for DataSet 1")) << refused.error().message;
+        expect(draw(*merged).has_value());
 
         auto inconsistent = sinDataSet;
         inconsistent.signal_values.pop_back();

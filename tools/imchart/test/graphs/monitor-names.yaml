@@ -1,0 +1,21 @@
+# The two names the monitor registers, each reading a short stream: the graph loads only where the GrImChartBlocks
+# plugin is on the plugin path, and the run passes when both sinks take the stream to its end.
+blocks:
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source_chart
+      values: !!float32 [0.0, 0.5, 1.0, 0.5]
+  - id: gr::blocks::testing::ImChartMonitor<float32>
+    parameters:
+      name: chart
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source_console
+      values: !!float32 [0.0, 0.5, 1.0, 0.5]
+  - id: gr::blocks::testing::ConsoleDebugSink<float32>
+    parameters:
+      name: console
+      plot_timing: false
+connections:
+  - [source_chart, out, chart, in]
+  - [source_console, out, console, in]
