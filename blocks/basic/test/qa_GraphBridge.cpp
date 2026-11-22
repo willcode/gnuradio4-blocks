@@ -180,6 +180,167 @@ const boost::ut::suite GraphBridgeTests = [] {
         expect(eq(overflowing.consumed, 4UZ));
         expect(eq(dropping->overflows.load(), 4UZ));
     };
+
+    "a gated ring keeps the first block of each period, whole and in order"_test = [] {
+        BridgeState b;
+        b.gate(16UZ, 4UZ, 10UZ);
+        b.push(seq(0, 35)); // blocks at 0, 10, 20 and 30
+        std::vector<C> out(16UZ);
+        bool           eos = false;
+        expect(eq(b.popOrWait(out, eos), 16UZ));
+        for (std::size_t k = 0UZ; k < 4UZ; ++k) {
+            expect(matchesFrom(std::span<const C>(out).subspan(4UZ * k, 4UZ), static_cast<int>(10UZ * k))) << "block" << k;
+        }
+        const BridgeCounters c = b.counters();
+        expect(eq(c.position, 35ULL));
+        expect(eq(c.overflows, 0ULL)) << "the samples between blocks are not drops";
+    };
+
+    "a gated block split across pushes is readable only when whole"_test = [] {
+        BridgeState b;
+        b.gate(16UZ, 4UZ, 10UZ);
+        b.push(seq(0, 2));
+        b.push(seq(2, 3));
+        expect(eq(b.counters().available, 0UZ));
+        b.push(seq(3, 12)); // completes the block at 0 and starts the one at 10
+        expect(eq(b.counters().available, 4UZ));
+        std::vector<C> out(16UZ);
+        bool           eos = false;
+        expect(eq(b.popOrWait(out, eos), 4UZ));
+        expect(matchesFrom(std::span<const C>(out).first(4UZ), 0));
+        b.push(seq(12, 14));
+        expect(eq(b.popOrWait(out, eos), 4UZ));
+        expect(matchesFrom(std::span<const C>(out).first(4UZ), 10));
+    };
+
+    "a gated reader takes a block across several calls"_test = [] {
+        BridgeState b;
+        b.gate(16UZ, 4UZ, 10UZ);
+        b.push(seq(0, 25));
+        std::vector<C> got;
+        std::vector<C> out(3UZ);
+        bool           eos = false;
+        while (std::size_t n = b.popOrWait(out, eos)) {
+            got.insert(got.end(), out.begin(), out.begin() + static_cast<std::ptrdiff_t>(n));
+        }
+        expect(eq(got.size(), 12UZ));
+        expect(matchesFrom(std::span<const C>(got).first(4UZ), 0));
+        expect(matchesFrom(std::span<const C>(got).subspan(4UZ, 4UZ), 10));
+        expect(matchesFrom(std::span<const C>(got).subspan(8UZ, 4UZ), 20));
+    };
+
+    "a full gated ring drops whole oldest blocks"_test = [] {
+        BridgeState b;
+        b.gate(8UZ, 4UZ, 5UZ);
+        b.push(seq(0, 20)); // blocks at 0, 5, 10 and 15 into room for two
+        std::vector<C> out(8UZ);
+        bool           eos = false;
+        expect(eq(b.popOrWait(out, eos), 8UZ));
+        expect(matchesFrom(std::span<const C>(out).first(4UZ), 10));
+        expect(matchesFrom(std::span<const C>(out).subspan(4UZ), 15));
+        expect(eq(b.counters().overflows, 8ULL)) << "a dropped block counts its samples";
+    };
+
+    "a gated ring keeps the block its reader has begun and drops the new one"_test = [] {
+        BridgeState b;
+        b.gate(8UZ, 4UZ, 5UZ);
+        b.push(seq(0, 10)); // blocks at 0 and 5 fill the ring
+        std::vector<C> two(2UZ);
+        bool           eos = false;
+        expect(eq(b.popOrWait(two, eos), 2UZ));
+        expect(matchesFrom(two, 0));
+        b.push(seq(10, 15)); // the block at 10 finds no room the reader has not begun
+        std::vector<C> rest(8UZ);
+        expect(eq(b.popOrWait(rest, eos), 6UZ));
+        expect(matchesFrom(std::span<const C>(rest).first(2UZ), 2));
+        expect(matchesFrom(std::span<const C>(rest).subspan(2UZ, 4UZ), 5));
+        expect(eq(b.counters().overflows, 4ULL)) << "the new block is dropped";
+        b.push(seq(15, 20));
+        expect(eq(b.popOrWait(rest, eos), 4UZ));
+        expect(matchesFrom(std::span<const C>(rest).first(4UZ), 15));
+    };
+
+    "a period change keeps the block in progress and moves the next one"_test = [] {
+        BridgeState b;
+        b.gate(32UZ, 4UZ, 10UZ);
+        b.push(seq(0, 12)); // the block at 10 is in progress
+        b.setPeriod(6UZ);
+        b.push(seq(12, 30)); // then blocks at 16, 22 and 28 (the last in progress)
+        std::vector<C> out(32UZ);
+        bool           eos = false;
+        expect(eq(b.popOrWait(out, eos), 16UZ));
+        expect(matchesFrom(std::span<const C>(out).first(4UZ), 0));
+        expect(matchesFrom(std::span<const C>(out).subspan(4UZ, 4UZ), 10));
+        expect(matchesFrom(std::span<const C>(out).subspan(8UZ, 4UZ), 16));
+        expect(matchesFrom(std::span<const C>(out).subspan(12UZ, 4UZ), 22));
+
+        BridgeState late;
+        late.gate(32UZ, 4UZ, 10UZ);
+        late.push(seq(0, 8)); // past the block, between periods
+        late.setPeriod(6UZ);  // the current period has run past the new one, so the next starts at once
+        late.push(seq(8, 20));
+        expect(eq(late.popOrWait(out, eos), 12UZ));
+        expect(matchesFrom(std::span<const C>(out).first(4UZ), 0));
+        expect(matchesFrom(std::span<const C>(out).subspan(4UZ, 4UZ), 8));
+        expect(matchesFrom(std::span<const C>(out).subspan(8UZ, 4UZ), 14));
+
+        BridgeState open;
+        open.configure(8UZ);
+        open.setPeriod(3UZ);
+        open.push(seq(0, 5));
+        expect(eq(open.popOrWait(out, eos), 5UZ)) << "an open ring ignores a period";
+    };
+
+    "clear() keeps the gate and drops the block in progress"_test = [] {
+        BridgeState b;
+        b.gate(32UZ, 4UZ, 10UZ);
+        b.push(seq(0, 12));
+        b.clear();
+        b.push(seq(12, 25)); // the rest of the block at 10 is not kept, the block at 20 is
+        std::vector<C> out(32UZ);
+        bool           eos = false;
+        expect(eq(b.popOrWait(out, eos), 4UZ));
+        expect(matchesFrom(std::span<const C>(out).first(4UZ), 20));
+    };
+
+    "gate() keeps the stream position and the overflow count, configure() starts both again"_test = [] {
+        BridgeState b;
+        b.configure(4UZ);
+        b.push(seq(0, 6)); // two dropped
+        b.gate(16UZ, 4UZ, 8UZ);
+        b.push(seq(6, 22)); // blocks at stream 6 and 14
+        std::vector<C> out(16UZ);
+        bool           eos = false;
+        expect(eq(b.popOrWait(out, eos), 8UZ));
+        expect(matchesFrom(std::span<const C>(out).first(4UZ), 6));
+        expect(matchesFrom(std::span<const C>(out).subspan(4UZ, 4UZ), 14));
+        expect(eq(b.counters().position, 22ULL));
+        expect(eq(b.counters().overflows, 2ULL));
+        b.gate(16UZ, 0UZ, 0UZ); // open again
+        b.push(seq(22, 25));
+        expect(eq(b.popOrWait(out, eos), 3UZ));
+        expect(matchesFrom(std::span<const C>(out).first(3UZ), 22));
+        b.configure(16UZ);
+        expect(eq(b.counters().position, 0ULL));
+        expect(eq(b.counters().overflows, 0ULL));
+    };
+
+    "a gated BridgeSink consumes every sample whatever the policy"_test = [] {
+        const std::vector<C> input = seq(0, 30);
+        auto                 state = std::make_shared<BridgeState>();
+        state->configure(8UZ, /*block=*/true);
+        state->gate(8UZ, 4UZ, 10UZ);
+        BridgeSink sink;
+        sink.bridge = state;
+        TestIn span{std::span<const C>(input)};
+        expect(sink.processBulk(span) == gr::work::Status::OK);
+        expect(eq(span.consumed, 30UZ));
+        std::vector<C> out(8UZ);
+        bool           eos = false;
+        expect(eq(state->popOrWait(out, eos), 8UZ));
+        expect(matchesFrom(std::span<const C>(out).first(4UZ), 10)) << "the oldest block made room";
+        expect(matchesFrom(std::span<const C>(out).subspan(4UZ), 20));
+    };
 };
 
 int main() { /* not needed for UT */ }

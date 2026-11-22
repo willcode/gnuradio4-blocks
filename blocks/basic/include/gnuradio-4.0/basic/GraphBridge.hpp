@@ -33,12 +33,15 @@ GR_REGISTER_BLOCK(gr::blocks::basic::BridgeSource)
 /// The counters of a bridge. The registry returns them by name, without a handle on either block.
 /// `overflows` counts the samples the producer side dropped since the last configure(). `capacity`
 /// is the ring's size, `available` the samples waiting in it. `eos` is set once the producer has
-/// latched end-of-stream.
+/// latched end-of-stream. `position` is the stream index of the next sample the producer side
+/// takes, counted since the last configure(). A gated ring counts the samples of each dropped
+/// block in `overflows`, and not the samples between blocks.
 struct BridgeCounters {
     std::uint64_t overflows = 0;
     std::size_t   capacity  = 0;
     std::size_t   available = 0;
     bool          eos       = false;
+    std::uint64_t position  = 0;
 };
 
 /*!
@@ -51,6 +54,14 @@ struct BridgeCounters {
  * A mutex guards the state. The owner holds the `shared_ptr<BridgeState>` and assigns the
  * same instance to both blocks after `emplaceBlock`. The blocks stay movable, and the
  * overflow counter stays readable from outside them.
+ *
+ * A gate set by gate() passes only part of the stream. The producer's stream is cut into periods
+ * of `period` samples, and the ring keeps the first `blockLength` samples of each period as one
+ * block and counts the rest without a copy. A block becomes readable when it is complete, the
+ * drop-oldest policy drops whole blocks, and the consumer reads the blocks in order with nothing
+ * between them. A consumer that cuts its input into windows of `blockLength` from the first sample
+ * it reads therefore has each window one unbroken stretch of the producer's stream. A block length
+ * of zero, the state after configure(), passes every sample.
  */
 struct BridgeState {
     std::vector<std::complex<float>> ring;
@@ -69,8 +80,19 @@ struct BridgeState {
     mutable std::mutex         mtx;
     std::condition_variable    cv;
 
+    // The gate. `count` holds the unread samples of whole blocks, and `written` the samples of the
+    // block in progress, which follow them in the ring.
+    std::size_t   blockLength = 0;     // samples kept a period, 0 for every sample
+    std::size_t   period      = 0;     // samples a period, at least blockLength
+    std::size_t   phase       = 0;     // samples of the current period taken so far
+    std::size_t   written     = 0;     // samples of the block in progress
+    bool          writing     = false; // the current period's block is kept
+    std::size_t   headTaken   = 0;     // samples of the oldest block already read
+    std::uint64_t position    = 0;     // stream index of the next sample the producer side takes
+
     /// Sizes the ring and empties it. Call it on each build of the producer graph. `block`
-    /// selects backpressure over drop-oldest.
+    /// selects backpressure over drop-oldest. The gate opens, and the stream position starts again
+    /// at zero.
     void configure(std::size_t capacity, bool block = false) {
         std::lock_guard lk(mtx);
         ring.assign(capacity, std::complex<float>{});
@@ -80,16 +102,55 @@ struct BridgeState {
         eos          = false;
         backpressure = block;
         overflows.store(0);
+        blockLength = 0;
+        period      = 0;
+        phase       = 0;
+        position    = 0;
+        emptyLocked();
         cv.notify_all();
     }
 
+    /// Sizes the ring, empties it and sets the gate. The producer keeps the first `length` samples
+    /// of every `periodSamples`, and the first period starts at the next sample the producer side
+    /// takes. A `length` of zero opens the gate. A period shorter than the block takes the block's
+    /// length.
+    /// The stream position, the overflow counter and the policy are kept. A ring shorter than one
+    /// block drops every block.
+    void gate(std::size_t capacity, std::size_t length, std::size_t periodSamples) {
+        std::lock_guard lk(mtx);
+        ring.assign(capacity, std::complex<float>{});
+        cap         = capacity;
+        head        = 0;
+        count       = 0;
+        eos         = false;
+        blockLength = length;
+        period      = std::max(periodSamples, length);
+        phase       = 0;
+        emptyLocked();
+        cv.notify_all();
+    }
+
+    /// Sets the period of a gated ring and keeps everything else. The block in progress is kept,
+    /// and the next period starts where the new period ends the current one, at once when the
+    /// current period has already run past it. The period is never shorter than a block. An open
+    /// ring ignores the call.
+    void setPeriod(std::size_t periodSamples) {
+        std::lock_guard lk(mtx);
+        if (blockLength != 0) {
+            period = std::max(periodSamples, blockLength);
+        }
+    }
+
     /// Empties the ring and keeps its capacity. Call it on each build of the consumer graph.
+    /// The gate and its period are kept, and the block in progress is dropped. The ring keeps no
+    /// part of a block, so the next one begins with the following period.
     void clear() {
         {
             std::lock_guard lk(mtx);
             head  = 0;
             count = 0;
             eos   = false;
+            emptyLocked();
         }
         cv.notify_all();
     }
@@ -97,7 +158,7 @@ struct BridgeState {
     /// A consistent reading of the counters, taken under the lock.
     [[nodiscard]] BridgeCounters counters() const {
         std::lock_guard lk(mtx);
-        return {overflows.load(std::memory_order_relaxed), cap, count, eos};
+        return {overflows.load(std::memory_order_relaxed), cap, count, eos, position};
     }
 
     /// Latches end-of-stream. The consumer side drains the ring and then emits EoS.
@@ -109,84 +170,59 @@ struct BridgeState {
         cv.notify_all();
     }
 
-    /// Appends exactly `n` samples at the tail and wraps at the ring end. The caller holds
-    /// the lock and has checked the space.
-    void appendLocked(std::span<const std::complex<float>> in, std::size_t n) {
-        const std::size_t tail  = (head + count) % cap;
+    /// Copies `in` into the ring starting `offset` samples after the oldest valid sample, and
+    /// wraps at the ring end. Called under the lock, with room for `in` already checked.
+    void writeLocked(std::size_t offset, std::span<const std::complex<float>> in) {
+        const std::size_t n     = in.size();
+        const std::size_t tail  = (head + offset) % cap;
         const std::size_t first = std::min(n, cap - tail);
         std::copy_n(in.begin(), first, ring.begin() + static_cast<std::ptrdiff_t>(tail));
         if (n > first) {
             std::copy_n(in.begin() + static_cast<std::ptrdiff_t>(first), n - first, ring.begin());
         }
+    }
+
+    /// Appends exactly `n` samples at the tail and wraps at the ring end. The caller holds
+    /// the lock and has checked the space.
+    void appendLocked(std::span<const std::complex<float>> in, std::size_t n) {
+        writeLocked(count, in.first(n));
         count += n;
     }
 
     /// Appends all of `in` under the drop-oldest policy. On overflow the oldest samples are
-    /// dropped and counted. The producer does not block.
+    /// dropped and counted. The producer does not block. A gated ring keeps only its blocks.
     void push(std::span<const std::complex<float>> in) {
         {
             std::lock_guard lk(mtx);
-            if (cap == 0) {
-                return;
-            }
-            const std::size_t n = in.size();
-            if (n >= cap) { // the input fills the whole ring, keep only its tail
-                overflows.fetch_add(count + (n - cap), std::memory_order_relaxed);
-                std::copy_n(in.end() - static_cast<std::ptrdiff_t>(cap), cap, ring.begin());
-                head  = 0;
-                count = cap;
-            } else {
-                const std::size_t space = cap - count;
-                if (n > space) { // drop just enough oldest to fit
-                    const std::size_t drop = n - space;
-                    head                   = (head + drop) % cap;
-                    count -= drop;
-                    overflows.fetch_add(drop, std::memory_order_relaxed);
-                }
-                appendLocked(in, n);
-            }
+            pushLocked(in);
         }
         cv.notify_all();
     }
 
-    /// Appends what fits under the backpressure policy and returns the count taken. The
-    /// caller consumes that many samples from the upstream edge. No sample is dropped. On a
-    /// full ring the call waits up to 10 ms for the consumer to drain it. The wait is well
-    /// under the scheduler's stuck-block watchdog. Without it, the scheduler calls a
-    /// BridgeSink that made no progress in a busy loop while the consumer graph is slower.
-    std::size_t accept(std::span<const std::complex<float>> in) {
-        std::size_t took = 0;
-        {
-            std::unique_lock lk(mtx);
-            if (cap != 0) {
-                if (count == cap) {
-                    cv.wait_for(lk, std::chrono::milliseconds(10), [this] { return count < cap || eos; });
-                }
-                took = std::min(in.size(), cap - count);
-                if (took > 0) {
-                    appendLocked(in.first(took), took);
-                }
-            }
-        }
-        if (took > 0) {
-            cv.notify_all();
-        }
-        return took;
-    }
-
     /// Takes one span under the configured policy. Returns the samples to consume from the
-    /// upstream edge. That is all of `in` for drop-oldest and what fit for backpressure.
+    /// upstream edge. That is all of `in` for drop-oldest and what fit for backpressure. A gated
+    /// ring takes all of `in` under drop-oldest whatever the policy, since its gate already
+    /// discards most of the stream.
     std::size_t sink(std::span<const std::complex<float>> in) {
+        std::unique_lock lk(mtx);
         if (backpressure) {
-            return accept(in);
+            const std::size_t took = acceptLocked(lk, in);
+            lk.unlock();
+            if (took > 0) {
+                cv.notify_all();
+            }
+            return took;
         }
-        push(in);
+        pushLocked(in);
+        lk.unlock();
+        cv.notify_all();
         return in.size();
     }
 
     /// Waits up to 100 ms for data, then pops up to `out.size()` samples in chronological
     /// order. Returns the count popped. `eosOut` receives the EoS latch. The source emits
-    /// DONE once the ring has drained after EoS.
+    /// DONE once the ring has drained after EoS. A gated ring hands out whole blocks only, a
+    /// block across several calls when `out` is shorter than it.
     std::size_t popOrWait(std::span<std::complex<float>> out, bool& eosOut) {
         std::size_t n = 0;
         {
@@ -202,11 +238,132 @@ struct BridgeState {
             if (n > first) {
                 std::copy_n(ring.begin(), n - first, out.begin() + static_cast<std::ptrdiff_t>(first));
             }
+            if (blockLength != 0) {
+                headTaken = (headTaken + n) % blockLength;
+            }
             head = (head + n) % cap;
             count -= n;
         }
         cv.notify_all(); // wake a BridgeSink waiting on a full ring (backpressure mode)
         return n;
+    }
+
+private:
+    /// Appends what fits under the backpressure policy, under the lock the caller holds in `lk`,
+    /// and returns the count taken. No sample is dropped. On a full open ring it waits up to
+    /// 10 ms for the consumer to drain it, releasing `lk`. The wait is well under the
+    /// scheduler's stuck-block watchdog. Without it, the scheduler calls a BridgeSink that made
+    /// no progress in a busy loop while the consumer graph is slower. The gate is read after the
+    /// wait, so a ring gated meanwhile takes `in` through it.
+    std::size_t acceptLocked(std::unique_lock<std::mutex>& lk, std::span<const std::complex<float>> in) {
+        if (cap != 0 && blockLength == 0 && count == cap) {
+            cv.wait_for(lk, std::chrono::milliseconds(10), [this] { return count < cap || eos; });
+        }
+        if (cap == 0) { // a gated ring of no capacity drops every block, and still takes the stream
+            return blockLength != 0 ? in.size() : 0UZ;
+        }
+        if (blockLength != 0) {
+            pushGatedLocked(in);
+            return in.size();
+        }
+        const std::size_t took = std::min(in.size(), cap - count);
+        if (took > 0) {
+            appendLocked(in.first(took), took);
+            position += took;
+        }
+        return took;
+    }
+
+    /// push() under the lock the caller holds.
+    void pushLocked(std::span<const std::complex<float>> in) {
+        if (cap == 0) {
+            return;
+        }
+        if (blockLength != 0) {
+            pushGatedLocked(in);
+            return;
+        }
+        const std::size_t n = in.size();
+        position += n;
+        if (n >= cap) { // the input fills the whole ring, keep only its tail
+            overflows.fetch_add(count + (n - cap), std::memory_order_relaxed);
+            std::copy_n(in.end() - static_cast<std::ptrdiff_t>(cap), cap, ring.begin());
+            head  = 0;
+            count = cap;
+        } else {
+            const std::size_t space = cap - count;
+            if (n > space) { // drop just enough oldest to fit
+                const std::size_t drop = n - space;
+                head                   = (head + drop) % cap;
+                count -= drop;
+                overflows.fetch_add(drop, std::memory_order_relaxed);
+            }
+            appendLocked(in, n);
+        }
+    }
+
+    /// Forgets the block in progress and the reader's place in the oldest block. The next block
+    /// starts with the next period.
+    void emptyLocked() {
+        written   = 0;
+        writing   = false;
+        headTaken = 0;
+    }
+
+    /// Drops the oldest whole block and counts its samples.
+    void dropOldestLocked() {
+        head = (head + blockLength) % cap;
+        count -= blockLength;
+        overflows.fetch_add(blockLength, std::memory_order_relaxed);
+    }
+
+    /// Opens the block of a new period. Whole oldest blocks are dropped until one more block
+    /// fits. A block the reader has begun is never dropped: its rest would then reach the reader
+    /// after samples it does not adjoin. When such a block holds the room, the new block is
+    /// dropped instead.
+    void beginBlockLocked() {
+        written = 0;
+        writing = false;
+        while (cap - count < blockLength && count != 0UZ && headTaken == 0UZ) {
+            dropOldestLocked();
+        }
+        if (cap - count < blockLength) {
+            overflows.fetch_add(blockLength, std::memory_order_relaxed);
+            return;
+        }
+        writing = true;
+    }
+
+    void pushGatedLocked(std::span<const std::complex<float>> in) {
+        std::size_t at = 0UZ;
+        while (at < in.size()) {
+            if (phase >= period) {
+                phase = 0UZ;
+            }
+            if (phase == 0UZ) {
+                beginBlockLocked();
+            }
+            if (phase < blockLength) {
+                const std::size_t n = std::min(blockLength - phase, in.size() - at);
+                if (writing) {
+                    writeLocked(count + written, in.subspan(at, n));
+                    written += n;
+                }
+                phase += n;
+                position += n;
+                at += n;
+                if (phase == blockLength && writing) {
+                    count += blockLength;
+                    written = 0;
+                    writing = false;
+                }
+            } else {
+                const std::size_t n = std::min(period - phase, in.size() - at);
+                phase += n;
+                position += n;
+                at += n;
+            }
+        }
     }
 };
 
