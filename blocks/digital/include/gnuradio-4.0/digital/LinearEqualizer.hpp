@@ -194,8 +194,13 @@ energy above `divergence_bound` resets the taps to the spike, counted in n_reset
     [[nodiscard]] std::expected<gr::digital::Constellation<F>, gr::Error> constellationOf(const Settings& s) const { return constellationFromSettings<F>(s.constellation.value, s.arity.value, s.phase_offset.value, s.label_xor.value, s.points.value, s.normalization.value); }
 
     /// @brief One symbol out per `samples_per_symbol` in, so a tag at input `t` belongs at output `t / sps`.
+    /// At the end of the stream, the remaining input tags land at the end-of-stream index.
     template<typename TInputSpans, typename TOutputSpans>
     void forwardTags(TInputSpans& inputSpans, TOutputSpans& outputSpans, std::size_t processedIn) {
+        if (processedIn == 0UZ) {
+            this->forwardRemainingInputTags(inputSpans, outputSpans);
+            return;
+        }
         const std::size_t                                 sps = _sps;
         std::vector<std::pair<std::size_t, property_map>> arriving;
         gr::for_each_reader_span(

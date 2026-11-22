@@ -17,6 +17,9 @@ target_link_libraries(
 add_ut_test(qa_CrcBlocks)
 target_link_libraries(qa_CrcBlocks PRIVATE gr-digital gr-testing)
 
+add_ut_test(qa_CsmaGate)
+target_link_libraries(qa_CsmaGate PRIVATE gr-digital gr-testing)
+
 add_ut_test(qa_DelimiterExtractor)
 target_link_libraries(qa_DelimiterExtractor PRIVATE gr-digital gr-testing)
 
@@ -37,6 +40,9 @@ target_link_libraries(qa_Manchester PRIVATE gr-digital gr-testing)
 
 add_ut_test(qa_ManchesterCombine)
 target_link_libraries(qa_ManchesterCombine PRIVATE gr-digital gr-testing)
+
+add_ut_test(qa_OffsetWordFraming)
+target_link_libraries(qa_OffsetWordFraming PRIVATE gr-digital gr-testing)
 
 add_ut_test(qa_PacketFramer)
 target_link_libraries(qa_PacketFramer PRIVATE gr-digital gr-testing)
@@ -1305,3 +1311,30 @@ gr_digital_graph_test(
   graphs/access-code-strided.yaml
   PASS_REGULAR_EXPRESSION
   "gr::blocks::digital::AccessCodeCorrelator 'strided_8_5_correlator': 1 detection.s.")
+
+# CpmModulate, LinearEqualizer, ConstellationSoftDecoder and PreambleCorrelator forward the tags left on their input at
+# the end-of-stream index
+gr_add_graph_test(
+  graph_digital_cpm_modulate_end_tags
+  graphs/cpm-modulate-end-tags.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>)
+gr_add_graph_test(
+  graph_digital_linear_equalizer_end_tags
+  graphs/linear-equalizer-end-tags.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>)
+gr_add_graph_test(
+  graph_digital_constellation_soft_decoder_end_tags
+  graphs/constellation-soft-decoder-end-tags.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>)
+gr_add_graph_test(
+  graph_digital_preamble_correlator_end_tags
+  graphs/preamble-correlator-end-tags.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>)

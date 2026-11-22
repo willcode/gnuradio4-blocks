@@ -1,0 +1,43 @@
+# PreambleCorrelator with a 3-symbol sequence delays its input by 3 and forwards a tag on input t on output t + 3.
+# Every input is 0, so no correlation crosses the threshold and the block adds no tag of its own.
+#   source, 8 samples          tags 1, 6
+#   correlator, 8 samples      tags 4, 8 (6 + 3 is past the last output: the end-of-stream index, 8)
+blocks:
+  - id: gr::blocks::basic::VectorSource<complex<float32>>
+    parameters:
+      name: source
+      values: !!complex32
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+      tags:
+        "1":
+          gr:trigger_name: mark
+        "6":
+          gr:trigger_name: mark
+  - id: gr::blocks::digital::PreambleCorrelator<float32>
+    parameters:
+      name: correlator
+      sequence: !!float32 [1.0, 0.0, 1.0, 0.0, -1.0, 0.0]
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: sink
+      expected: !!complex32
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+        - (0.0, 0.0)
+      tag_key: "gr:trigger_name"
+      tag_indices: !!uint32 [4, 8]
+connections:
+  - [source, out, correlator, in]
+  - [correlator, out, sink, in]

@@ -107,8 +107,13 @@ response. Only the gaussian pulse reads `bt`; 0.3 and 0.5 are usual.
     }
 
     /// @brief One symbol becomes `samples_per_symbol` outputs, so a tag at input `t` belongs at output `sps*t`.
+    /// Tags left on the input when the stream ends land at the end-of-stream index.
     template<typename TInputSpans, typename TOutputSpans>
     void forwardTags(TInputSpans& inputSpans, TOutputSpans& outputSpans, std::size_t processedIn) {
+        if (processedIn == 0UZ) {
+            this->forwardRemainingInputTags(inputSpans, outputSpans);
+            return;
+        }
         const std::size_t                                 sps = settings.samples_per_symbol;
         std::vector<std::pair<std::size_t, property_map>> arriving;
         gr::for_each_reader_span(

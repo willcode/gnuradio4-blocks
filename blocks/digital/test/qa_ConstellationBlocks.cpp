@@ -380,6 +380,8 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("psk")}, {"arity", 6U}}); }));
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("psk")}, {"arity", 8U}, {"phase_offset", std::numeric_limits<float>::quiet_NaN()}}); }));
         expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("custom")}, {"points", std::vector<float>{1.0f}}}); }));
+        // differential coding turns points by the constellation's rotational symmetry, which these two points lack
+        expect(throws([] { std::ignore = make<ConstellationDecoder<float>>({{"constellation", std::string("custom")}, {"points", std::vector<float>{1.f, 0.f, 0.f, 2.f}}, {"differential", true}}); }));
         expect(!gr::testing::initRefused<ConstellationDecoder<float>>({{"label_xor", gr::Size_t{1U}}})) << "a label mask is taken";
     };
 
@@ -444,6 +446,115 @@ const boost::ut::suite<"constellation blocks"> constellationBlockTests = [] {
                 expect(eq(errors, 0UZ)) << std::format("M={}, rotated by {}*2*pi/M", arity, k);
             }
         }
+    };
+
+    "differential QPSK advances the phase by the rank of each label"_test = [] {
+        // A label's rank is its place in the kernel's rotation order, the quarter turns its point lies from the point of
+        // rank 0. The Gray labels do not run in that order, so a sum taken over the labels and not over the ranks moves
+        // the phase wrongly.
+        const Constellation<float> kernel = Constellation<float>::qpsk();
+        const auto                 ranks  = kernel.grayToRotation().value();
+        const auto                 rank   = [&ranks](std::uint8_t label) { return static_cast<int>(ranks[label]); };
+
+        gr::property_map settings = settingsFor(kNamed[1UZ]);
+        settings.insert_or_assign("differential", true);
+        ConstellationEncoder<float> encoder = make<ConstellationEncoder<float>>(settings);
+        encoder.start();
+        const std::vector<std::uint8_t> data{0U, 1U, 3U, 2U, 2U, 3U, 1U, 0U};
+        const std::vector<CF>           sent = drive<CF>(encoder, std::span<const std::uint8_t>(data), 4UZ); // two calls of four
+
+        std::string failures;
+        for (std::size_t k = 1UZ; k < sent.size(); ++k) {
+            const double advance = std::remainder(static_cast<double>(std::arg(sent[k] / sent[k - 1UZ])) - (kPi / 2.0) * static_cast<double>(rank(data[k])), 2.0 * kPi);
+            if (std::abs(advance) > 1e-5) {
+                failures += std::format("symbol {} (label {}): off by {:.3g} rad; ", k, data[k], advance);
+            }
+        }
+        expect(eq(sent.size(), data.size()));
+        expect(failures.empty()) << failures;
+    };
+
+    "a differential encoder and decoder recover the data through every turn of the symmetry"_test = [] {
+        Rng         rng{};
+        std::string failures;
+        for (const Named& row : kNamed) {
+            const Constellation<float> kernel   = kernelOf(row);
+            const std::size_t          steps    = kernel.rotationalSymmetry();
+            gr::property_map           settings = settingsFor(row);
+            settings.insert_or_assign("differential", true);
+
+            std::vector<std::uint8_t> data(1500UZ);
+            for (std::uint8_t& symbol : data) {
+                symbol = static_cast<std::uint8_t>(rng.next() % row.arity);
+            }
+            ConstellationEncoder<float> encoder = make<ConstellationEncoder<float>>(settings);
+            encoder.start();
+            const std::vector<CF> sent = drive<CF>(encoder, std::span<const std::uint8_t>(data), 101UZ);
+
+            for (std::size_t k = 0UZ; k < steps; ++k) {
+                const double    turn = 2.0 * kPi * static_cast<double>(k) / static_cast<double>(steps);
+                const CF        spin(static_cast<float>(std::cos(turn)), static_cast<float>(std::sin(turn)));
+                std::vector<CF> received(sent.size());
+                std::ranges::transform(sent, received.begin(), [spin](const CF& sample) { return sample * spin; });
+
+                ConstellationDecoder<float> decoder = make<ConstellationDecoder<float>>(settings);
+                decoder.start();
+                const std::vector<std::uint8_t> recovered = drive<std::uint8_t>(decoder, std::span<const CF>(received), 64UZ);
+                std::size_t                     errors    = 0UZ;
+                for (std::size_t i = 1UZ; i < data.size(); ++i) { // symbol 0 is turned back from the first sector
+                    errors += recovered[i] != data[i] ? 1UZ : 0UZ;
+                }
+                errors += k == 0UZ && recovered[0UZ] != data[0UZ] ? 1UZ : 0UZ;
+                if (errors != 0UZ) {
+                    failures += std::format("{} M={} turned by {} of {} steps: {} errors; ", row.name, row.arity, k, steps, errors);
+                }
+            }
+        }
+        expect(failures.empty()) << failures;
+    };
+
+    "a settings change keeps the previous point's sector in the encoder and the decoder"_test = [] {
+        Rng         rng{};
+        std::string failures;
+        for (const Named& row : kNamed) {
+            gr::property_map settings = settingsFor(row);
+            settings.insert_or_assign("differential", true);
+            gr::property_map amplitude = settings;
+            amplitude.insert_or_assign("normalization", std::string("amplitude"));
+
+            std::vector<std::uint8_t> data(1000UZ);
+            for (std::uint8_t& symbol : data) {
+                symbol = static_cast<std::uint8_t>(rng.next() % row.arity);
+            }
+            // the sector of a point does not depend on the scale, so an unbroken run at the new normalization is the
+            // encoder's output after the change
+            ConstellationEncoder<float> unbroken = make<ConstellationEncoder<float>>(amplitude);
+            unbroken.start();
+            const std::vector<CF> expected = drive<CF>(unbroken, std::span<const std::uint8_t>(data));
+
+            constexpr std::size_t       seam    = 401UZ;
+            const auto                  head    = std::span<const std::uint8_t>(data).first(seam);
+            const auto                  tail    = std::span<const std::uint8_t>(data).subspan(seam);
+            ConstellationEncoder<float> encoder = make<ConstellationEncoder<float>>(settings);
+            encoder.start();
+            std::vector<CF> sent = drive<CF>(encoder, head);
+            restage(encoder, {{"normalization", std::string("amplitude")}});
+            const std::vector<CF> after = drive<CF>(encoder, tail);
+            sent.insert(sent.end(), after.begin(), after.end());
+
+            ConstellationDecoder<float> decoder = make<ConstellationDecoder<float>>(settings);
+            decoder.start();
+            std::vector<std::uint8_t> recovered = drive<std::uint8_t>(decoder, std::span<const CF>(sent).first(seam));
+            restage(decoder, {{"normalization", std::string("amplitude")}});
+            const std::vector<std::uint8_t> rest = drive<std::uint8_t>(decoder, std::span<const CF>(sent).subspan(seam));
+            recovered.insert(recovered.end(), rest.begin(), rest.end());
+
+            const bool sameAfter = std::ranges::equal(after, std::span<const CF>(expected).subspan(seam));
+            if (!sameAfter || recovered != data) {
+                failures += std::format("{} M={} changed at {}: encoder {}, decoder {}; ", row.name, row.arity, seam, sameAfter ? "continues" : "restarts", recovered == data ? "recovers" : "loses the data");
+            }
+        }
+        expect(failures.empty()) << failures;
     };
 
     "a 1:1 block passes a reserved tag at the same offset"_test = [] {
