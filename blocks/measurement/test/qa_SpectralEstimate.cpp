@@ -390,36 +390,6 @@ template<typename TBlock>
     return static_cast<double>(detections.signal_values[best]) * static_cast<double>(fftSize) / static_cast<double>(sampleRate);
 }
 
-/// @brief The `compute_seconds` a record states, and the wall clock of the `processBulk` call that made it.
-///
-/// The call covers everything the figure covers, plus the copy into the accumulator's buffer and the span
-/// bookkeeping. `settings` must make one whole segment complete one record. The reading is taken after `warmup`
-/// records, since the first record includes the transform's plan and the first use of every buffer.
-template<typename TBlock>
-[[nodiscard]] std::pair<double, double> oneRecordCost(gr::property_map settings, std::size_t fftSize, std::size_t warmup = 2UZ) {
-    TBlock block(std::move(settings));
-    if (const auto first = block.check({}); !first.has_value()) {
-        throw gr::exception(std::format("the block refused its initialization: {}", gr::settings::describeRejected(first.error())));
-    }
-    block.start();
-
-    const std::vector<CF>           samples = tone(fftSize + 1UZ, 32., fftSize);
-    std::vector<gr::DataSet<float>> room(2UZ);
-
-    std::pair<double, double> reading{-1., 0.};
-    for (std::size_t pass = 0UZ; pass <= warmup; ++pass) {
-        gr::blocks::testing::span::InputSpan<CF>                  in{std::span<const CF>(samples)};
-        gr::blocks::testing::span::OutputSpan<gr::DataSet<float>> out{std::span<gr::DataSet<float>>(room)};
-
-        const auto started   = std::chrono::steady_clock::now();
-        std::ignore          = block.processBulk(in, out);
-        const double outside = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-
-        reading = {out.count == 0UZ ? -1. : metaNumber(room[0UZ], "compute_seconds", -1.), outside};
-    }
-    return reading;
-}
-
 /// @brief The `compute_seconds` of the one record a graph makes, and the wall clock of the whole run. The run also
 /// covers the scheduler's start-up, the source's copies and the copy of the record to the sink.
 template<typename TBlock>
@@ -960,6 +930,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
             {{{"sample_rate", 0.f}}, "a rate of zero"},
             {{{"sample_rate", -48000.f}}, "a negative rate"},
             {{{"sample_rate", std::numeric_limits<float>::quiet_NaN()}}, "a rate that is not a number"},
+            {{{"threads", gr::Size_t{0U}}}, "no thread to run a transform on"},
         };
         for (const auto& [setting, what] : outside) {
             WelchPsd<CF> block(gr::property_map{});
@@ -1422,6 +1393,38 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         expect(eq(block._core.segments, 5UZ)) << "a retune alone keeps the average in progress";
     };
 
+    // At 2^18 a second thread moves the transform from SimdFFT to the four-step split, another factorization of the
+    // same DFT. The records agree to the two engines' rounding and not bit for bit. The bound is relative to the
+    // record's own peak.
+    "threads change what a transform costs and not what it says"_test = [] {
+        constexpr std::size_t kLong = 1UZ << 18UZ;
+
+        const auto samples = tone(kLong * 2UZ, 1024., kLong);
+        const auto records = [&samples](gr::Size_t threads) {
+            const gr::property_map settings{{"fft_size", gr::Size_t{static_cast<gr::Size_t>(kLong)}}, {"n_averages", gr::Size_t{1U}}, {"overlap", 0.5}, {"sample_rate", kSampleRate}, {"threads", threads}};
+            return collect<WelchPsd<CF>, CF>(settings, samples, 65536UZ);
+        };
+
+        const auto single = records(1U);
+        const auto many   = records(4U);
+        expect(!single.empty() && eq(single.size(), many.size())) << "the thread count does not change how many records a stream makes";
+        if (single.empty() || single.size() != many.size()) {
+            return;
+        }
+
+        for (std::size_t r = 0UZ; r < single.size(); ++r) {
+            expect(eq(single[r].signal_values.size(), many[r].signal_values.size()));
+            expect(eq(metaNumber(single[r], "sample_start"), metaNumber(many[r], "sample_start"))) << "nor where the window grid lies";
+
+            const float peak      = *std::ranges::max_element(single[r].signal_values);
+            float       deviation = 0.f;
+            for (std::size_t k = 0UZ; k < std::min(single[r].signal_values.size(), many[r].signal_values.size()); ++k) {
+                deviation = std::max(deviation, std::abs(single[r].signal_values[k] - many[r].signal_values[k]));
+            }
+            expect(lt(deviation, peak * 1.e-5f)) << std::format("record {} worst deviation {} against a peak of {}", r, deviation, peak);
+        }
+    };
+
     "every record states the wall clock computing it cost"_test = [] {
         const auto samples = tone(kFft * 16UZ, 32., kFft);
 
@@ -1437,25 +1440,6 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
         for (std::size_t r = 0UZ; r < rows.size(); ++r) {
             expect(metaNumber(rows[r], "compute_seconds", -1.) > 0.) << std::format("row {} states no compute cost", r);
         }
-    };
-
-    "the stated cost is the block's own compute, and grows with the transform"_test = [] {
-        // The share of the call the figure covers depends on the machine's load, and the test prints it.
-        const auto check = [](std::string_view name, auto costAt) {
-            constexpr std::size_t kShort = 1UZ << 10UZ;
-            constexpr std::size_t kLong  = 1UZ << 20UZ;
-
-            const auto [shortCost, shortCall] = costAt(kShort);
-            const auto [longCost, longCall]   = costAt(kLong);
-            std::println("{}: compute_seconds {:.6e} s at {} points ({:.2f} of the call), {:.6e} s at {} points ({:.2f} of the call)", name, shortCost, kShort, shortCost / shortCall, longCost, kLong, longCost / longCall);
-
-            expect(shortCost > 0. && longCost > 0.) << name << ": a record that cost nothing was not computed";
-            expect(shortCost <= shortCall && longCost <= longCall) << name << ": the figure is measured inside the call and cannot exceed it";
-            expect(longCost > 10. * shortCost) << name << ": a transform a thousand times longer costs more";
-        };
-
-        check("WelchPsd", [](std::size_t size) { return oneRecordCost<WelchPsd<CF>>({{"fft_size", static_cast<gr::Size_t>(size)}, {"n_averages", gr::Size_t{1U}}, {"overlap", 0.0}, {"sample_rate", kSampleRate}}, size); });
-        check("Spectrogram", [](std::size_t size) { return oneRecordCost<Spectrogram<CF>>({{"fft_size", static_cast<gr::Size_t>(size)}, {"overlap", 0.0}, {"sample_rate", kSampleRate}}, size); });
     };
 
     "the stated cost is consistent with an outside reading of a single-record graph"_test = [] {

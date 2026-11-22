@@ -75,6 +75,7 @@ struct SegmentAccumulator {
     std::size_t hop       = 512UZ;
     std::size_t nAverages = 16UZ;
     bool        maxHold   = false;
+    std::size_t threads   = 1UZ;                                    ///< threads one transform may use, applied again to each new transform
     Real        shape     = std::numeric_limits<Real>::quiet_NaN(); ///< the window's shape parameter, stated in the record
 
     std::vector<Real>                       window{};
@@ -173,11 +174,18 @@ struct SegmentAccumulator {
 
     /// @brief `resize` with the window already built at `settings.fftSize`.
     void resizeWith(const SpectralSettings& settings, std::vector<Real> shaped) {
-        fftSize   = settings.fftSize;
-        transform = gr::algorithm::FFT<Windowed, Spectrum>{};
+        fftSize           = settings.fftSize;
+        transform         = gr::algorithm::FFT<Windowed, Spectrum>{};
+        transform.threads = threads;
         windowed.assign(fftSize, Windowed{});
         spectrum.assign(fftSize, Spectrum{});
         adopt(settings, std::move(shaped));
+    }
+
+    /// @brief Sets how many threads one transform may use. The accumulation, the buffered samples and the grid are kept.
+    void setThreads(std::size_t count) {
+        threads           = count;
+        transform.threads = count;
     }
 
     /// @brief `reconfigure` with the window already built at the transform length.
@@ -549,13 +557,16 @@ GR_REGISTER_BLOCK(gr::blocks::measurement::WelchPsd, [T], [ float, std::complex<
  * between segment starts, and at zero the hop follows `overlap`. A hop above `fft_size` skips the samples between
  * segments, and `sample_start` still counts them. In `mean` mode a record holds the average of its segments. In
  * `max_hold` mode each bin holds its largest density. `center_frequency` is the frequency at the axis's zero.
- * `one_record_per_call` limits a work call to one hop of input and one record.
+ * `one_record_per_call` limits a work call to one hop of input and one record. `threads` sets how many threads one
+ * transform may use, clamped to the machine's count. A complex input at a power-of-two `fft_size` of 65536 or more
+ * splits each transform over them. A real input, a shorter transform and a length that is not a power of two run on
+ * the calling thread. The records equal the one-thread records to rounding.
  *
  * Every setting can change while the block runs. A change to `fft_size`, the window, its shape, the hop, `n_averages`,
  * `mode` or `sample_rate` drops the segments of the record in progress and keeps the buffered samples. A change to
  * `fft_size` or to the hop also starts a new segment grid at the current stream position. A change to
- * `center_frequency` or `signal_name` applies to the next record. At the end of the stream the block emits the partial
- * record.
+ * `center_frequency` or `signal_name` applies to the next record. A change to `threads` applies to the next transform
+ * and keeps the accumulation. At the end of the stream the block emits the partial record.
  *
  * `nDroppedSegments()` counts the segments left at the end of the stream, or at a stop request, without a free output
  * slot for their record.
@@ -586,9 +597,10 @@ settings it was computed with, the stream index of its first segment and its com
         Annotated<float, Visible, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                sample_rate         = 1.f;
         Annotated<std::string, Doc<"signal name">>                                                                  signal_name         = std::string("psd");
         Annotated<double, Visible, Unit<"Hz">, Doc<"center frequency">>                                             center_frequency    = 0.;
+        Annotated<gr::Size_t, Visible, Doc<"thread limit per transform">, Limits<Min<1U>>>                          threads             = 1U;
         Annotated<bool, Visible, Doc<"one record per call">>                                                        one_record_per_call = true;
 
-        GR_MAKE_REFLECTABLE(Settings, fft_size, window, window_param, overlap, hop, n_averages, mode, sample_rate, signal_name, center_frequency, one_record_per_call);
+        GR_MAKE_REFLECTABLE(Settings, fft_size, window, window_param, overlap, hop, n_averages, mode, sample_rate, signal_name, center_frequency, threads, one_record_per_call);
     } settings;
 
     GR_MAKE_REFLECTABLE(WelchPsd, in, out, settings);
@@ -622,6 +634,7 @@ settings it was computed with, the stream index of its first segment and its com
                 return;
             }
         }
+        _core.setThreads(static_cast<std::size_t>(s.threads.value));
         capInput();
     }
 
@@ -715,9 +728,10 @@ It passes no input tag on.
         Annotated<float, Visible, Unit<"Hz">, Doc<"sample rate">, Limits<Over<0.f>>>                                sample_rate         = 1.f;
         Annotated<std::string, Doc<"signal name">>                                                                  signal_name         = std::string("spectrogram");
         Annotated<double, Visible, Unit<"Hz">, Doc<"center frequency">>                                             center_frequency    = 0.;
+        Annotated<gr::Size_t, Visible, Doc<"thread limit per transform">, Limits<Min<1U>>>                          threads             = 1U;
         Annotated<bool, Visible, Doc<"one row per call">>                                                           one_record_per_call = true;
 
-        GR_MAKE_REFLECTABLE(Settings, fft_size, window, window_param, overlap, hop, sample_rate, signal_name, center_frequency, one_record_per_call);
+        GR_MAKE_REFLECTABLE(Settings, fft_size, window, window_param, overlap, hop, sample_rate, signal_name, center_frequency, threads, one_record_per_call);
     } settings;
 
     GR_MAKE_REFLECTABLE(Spectrogram, in, out, settings);
@@ -749,6 +763,7 @@ It passes no input tag on.
                 return;
             }
         }
+        _core.setThreads(static_cast<std::size_t>(s.threads.value));
         capInput();
     }
 
