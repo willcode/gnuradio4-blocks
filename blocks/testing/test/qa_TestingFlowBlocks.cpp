@@ -210,7 +210,7 @@ const boost::ut::suite<"testing flow blocks"> testingFlowBlocks = [] {
 
     "the settings no other case sets are taken at the initialization"_test = [] {
         using gr::testing::initRefused;
-        expect(!initRefused<SettingsChangeRecorder<float>>({{"context", std::string("ctx")}, {"sample_rate", 2.f}, {"string_vector_setting", std::vector<std::string>{"a", "b"}}, {"test_enum_setting", std::string("TEST_STATE2")}, {"annotated_test_enum_setting", std::string("TEST_STATE3")}})) << "SettingsChangeRecorder";
+        expect(!initRefused<SettingsChangeRecorder<float>>({{"context", std::string("ctx")}, {"sample_rate", 2.f}, {"string_vector_setting", std::vector<std::string>{"a", "b"}}, {"test_enum_setting", std::string("test_state2")}, {"annotated_test_enum_setting", std::string("test_state3")}})) << "SettingsChangeRecorder";
         expect(!initRefused<ImChartMonitor<float, false>>({{"signal_name", std::string("name")}, {"n_history", gr::Size_t{10U}}, {"n_tag_history", gr::Size_t{5U}}, {"chart_width", gr::Size_t{80U}}})) << "ImChartMonitor";
     };
 
