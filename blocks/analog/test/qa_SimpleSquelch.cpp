@@ -5,6 +5,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdlib>
+#include <format>
 #include <limits>
 #include <numbers>
 #include <print>
@@ -16,6 +17,7 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/analog/Squelch.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <gnuradio-4.0/testing/TestSpans.hpp>
@@ -31,8 +33,7 @@ using CF = std::complex<float>;
 template<typename TBlock>
 [[nodiscard]] TBlock makeBlock(gr::property_map settings) {
     TBlock block(std::move(settings));
-    block.settings().init();
-    std::ignore = block.settings().applyStagedParameters();
+    boost::ut::expect(block.check({}).has_value());
     return block;
 }
 
@@ -164,7 +165,7 @@ const boost::ut::suite<"SimpleSquelch"> simpleSquelchTests = [] {
         expect(std::ranges::equal(passed, loud)) << "above the threshold the samples come through untouched";
         const std::vector<float> blocked = run<float>(block, std::span<const float>(quiet));
         expect(std::ranges::all_of(blocked, [](float sample) { return sample == 0.f; })) << "below it they are exactly zero";
-        expect(!block.unmuted.value);
+        expect(!block.status.unmuted.value);
     };
 
     "a run of exact zeros leaves the detector at zero, not at a subnormal"_test = [] {
@@ -265,10 +266,19 @@ const boost::ut::suite<"SimpleSquelch"> simpleSquelchTests = [] {
                 const std::size_t  count = std::min(chunk, input.size() - base);
                 std::vector<float> output(count);
                 std::ignore = block.processBulk(std::span<const float>(input).subspan(base, count), std::span<float>(output));
-                wrong += block.unmuted != decision[base + count - 1UZ] ? 1UZ : 0UZ;
+                wrong += block.status.unmuted != decision[base + count - 1UZ] ? 1UZ : 0UZ;
             }
             expect(eq(wrong, 0UZ)) << "calls of " << chunk << ": the decision at the end of each call is the flushed recursion's";
         }
+    };
+
+    "a time constant whose pole rounds to 0 is refused against averaging_time_s"_test = [] {
+        expect(gr::testing::initRefused<SimpleSquelch<CF>>({{"averaging_time_s", 1e12}, {"sample_rate", 48000.f}}));
+
+        SimpleSquelch<CF> block  = makeBlock<SimpleSquelch<CF>>({{"averaging_time_s", 0.02}, {"sample_rate", 48000.f}});
+        const auto        result = block.set({{"averaging_time_s", 1e12}});
+        expect(!result.has_value() && eq(result.error().size(), 1UZ) && result.error().front().key == "averaging_time_s") << "and on a live change";
+        expect(eq(block.status.current_alpha.value, 1.0 - std::exp(-1.0 / 960.0))) << "the pole in force stays";
     };
 
     "nanoseconds per sample"_test = [] {
