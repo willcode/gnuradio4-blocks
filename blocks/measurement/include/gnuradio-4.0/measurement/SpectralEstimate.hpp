@@ -556,11 +556,11 @@ GR_REGISTER_BLOCK(gr::blocks::measurement::WelchPsd, [T], [ float, std::complex<
  * change of `window` alone is refused when the shape in force does not suit the new window. `hop` sets the samples
  * between segment starts, and at zero the hop follows `overlap`. A hop above `fft_size` skips the samples between
  * segments, and `sample_start` still counts them. In `mean` mode a record holds the average of its segments. In
- * `max_hold` mode each bin holds its largest density. `center_frequency` is the frequency at the axis's zero.
- * `one_record_per_call` limits a work call to one hop of input and one record. `threads` sets how many threads one
- * transform may use, clamped to the machine's count. A complex input at a power-of-two `fft_size` of 65536 or more
- * splits each transform over them. A real input, a shorter transform and a length that is not a power of two run on
- * the calling thread. The records equal the one-thread records to rounding.
+ * `max_hold` mode each bin holds its largest density. `center_frequency` is the frequency at the axis's zero, and the
+ * block refuses one that is not finite. `one_record_per_call` limits a work call to one hop of input and one record.
+ * `threads` sets how many threads one transform may use, clamped to the machine's count. A complex input at a
+ * power-of-two `fft_size` of 65536 or more splits each transform over them. A real input, a shorter transform and a
+ * length that is not a power of two run on the calling thread. The records equal the one-thread records to rounding.
  *
  * Every setting can change while the block runs. A change to `fft_size`, the window, its shape, the hop, `n_averages`,
  * `mode` or `sample_rate` drops the segments of the record in progress and keeps the buffered samples. A change to
@@ -615,6 +615,9 @@ settings it was computed with, the stream index of its first segment and its com
         }
         if (const std::expected<float, std::string> shape = detail::windowParamFor(s.window.value, s.window_param.value); !shape) {
             return gr::Refused(s.window_param, shape.error());
+        }
+        if (!std::isfinite(s.center_frequency.value)) { // every record states it as the frequency at the axis's zero
+            return gr::Refused(s.center_frequency, std::format("not finite: {}", s.center_frequency.value));
         }
         return {};
     }
@@ -745,6 +748,9 @@ It passes no input tag on.
         }
         if (const std::expected<float, std::string> shape = detail::windowParamFor(s.window.value, s.window_param.value); !shape) {
             return gr::Refused(s.window_param, shape.error());
+        }
+        if (!std::isfinite(s.center_frequency.value)) { // every record states it as the frequency at the axis's zero
+            return gr::Refused(s.center_frequency, std::format("not finite: {}", s.center_frequency.value));
         }
         return {};
     }

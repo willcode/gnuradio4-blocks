@@ -931,6 +931,7 @@ const boost::ut::suite<"SpectralEstimate"> spectralTests = [] {
             {{{"sample_rate", -48000.f}}, "a negative rate"},
             {{{"sample_rate", std::numeric_limits<float>::quiet_NaN()}}, "a rate that is not a number"},
             {{{"threads", gr::Size_t{0U}}}, "no thread to run a transform on"},
+            {{{"center_frequency", std::numeric_limits<double>::quiet_NaN()}}, "a center frequency that is not a number"},
         };
         for (const auto& [setting, what] : outside) {
             WelchPsd<CF> block(gr::property_map{});
