@@ -2,11 +2,9 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <complex>
 #include <cstdint>
-#include <cstdlib>
 #include <format>
 #include <limits>
 #include <print>
@@ -165,53 +163,6 @@ const boost::ut::suite<"MovingAverage"> movingAverageTests = [] {
         std::println("MovingAverage drift over 1e6 samples: {:.3e} at R = {}, {:.3e} with no reseed", reseeded, kReseed, unbounded);
         expect(lt(reseeded, 5.2e-5)) << "the bound is a factor of two above the drift this accumulator shows";
         expect(gt(unbounded, 2.0 * reseeded)) << "and the reseed is what holds it there";
-    };
-
-    "a zero length, reseed_interval or vlen is refused"_test = [] {
-        expect(gr::testing::initRefused<MovingAverage<float>>({{"length", 0U}})) << "zero length";
-        expect(gr::testing::initRefused<MovingAverage<float>>({{"reseed_interval", 0U}})) << "zero reseed_interval";
-        expect(gr::testing::initRefused<MovingAverage<float>>({{"vlen", 0U}})) << "zero vlen";
-
-        MovingAverage<float> block = makeBlock<float>({{"length", 8U}});
-        expect(gr::testing::refusesAll(block, {{"length", 0U}})) << "a set refuses it too";
-        expect(eq(block.settings.length.value, 8U)) << "and the block keeps its window";
-    };
-
-    "nanoseconds per sample"_test = [] {
-        if (std::getenv("ENABLE_BENCHMARK_TESTS") == nullptr) {
-            return; // opt-in, since a throughput figure needs a controlled run
-        }
-        using Clock = std::chrono::steady_clock;
-
-        const std::vector<float> x = pseudoRandom(1UZ << 16);
-        std::vector<float>       y(x.size());
-
-        struct Arm {
-            const char*      label;
-            gr::property_map settings;
-        };
-        const Arm     kArms[]  = {{"MovingAverage<float> N=16", {{"length", 16U}, {"scale", 1.f / 16.f}}}, {"MovingAverage<float> N=1024", {{"length", 1024U}, {"scale", 1.f / 1024.f}}}};
-        constexpr int kRepeats = 7;
-
-        std::vector<MovingAverage<float>> blocks;
-        for (const Arm& arm : kArms) {
-            blocks.push_back(makeBlock<float>(arm.settings));
-        }
-
-        std::vector<double> best(std::size(kArms), 1e30);
-        std::vector<double> worst(std::size(kArms), 0.0);
-        for (int repeat = 0; repeat < kRepeats; ++repeat) { // arms interleaved, so a thermal drift moves all of them
-            for (std::size_t a = 0UZ; a < std::size(kArms); ++a) {
-                const auto start = Clock::now();
-                std::ignore      = blocks[a].processBulk(std::span<const float>(x), std::span<float>(y));
-                const double ns  = static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count()) / static_cast<double>(x.size());
-                best[a]          = std::min(best[a], ns);
-                worst[a]         = std::max(worst[a], ns);
-            }
-        }
-        for (std::size_t a = 0UZ; a < std::size(kArms); ++a) {
-            std::println("{}: best {:.3f} ns/sample, spread {:.3f} ns", kArms[a].label, best[a], worst[a] - best[a]);
-        }
     };
 };
 

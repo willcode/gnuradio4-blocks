@@ -943,8 +943,8 @@ struct Imag {
  * block forwards every tag key, less the keys of `unary::DroppedKeys<op, R>`.
  *
  * `scale` and `offset` have the output type. At 1 and 0 the output is `op(in)` exactly. Integer results of `Negate`,
- * `Abs` and the scale and offset step wrap in the type: the lowest value of a signed type negates to itself. Beside
- * them only the bitwise operations and shifts of `Bits.hpp` are registered for an integer type.
+ * `Abs` and the scale and offset step wrap in the type: the lowest value of a signed type negates to itself. `Not`,
+ * the constant forms and the shifts of `Bits.hpp` are the other operations registered for an integer type.
  *
  * Every block runs through `processBulk`, so none can be a member of a `Merge`. A real block whose operation takes simd
  * vectors computes on them; `Reciprocal`, `Abs` and `Angle` of `std::complex<float>`, and `Power` of it at an n

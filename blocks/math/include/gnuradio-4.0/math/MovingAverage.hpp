@@ -71,7 +71,6 @@ a `vlen` change clears it.
     std::uint64_t             _offset   = 0ULL;
     bool                      _reseed   = true;
 
-    // at the setup every setting reads as changed, and the history and the accumulator are sized here
     void applySettings(const Settings& s) {
         grow(static_cast<std::size_t>(s.length.value) + 1UZ, static_cast<std::size_t>(s.vlen.value));
         _sum.assign(s.vlen, TAccumulator{});

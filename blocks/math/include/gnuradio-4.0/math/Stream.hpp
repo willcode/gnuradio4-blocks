@@ -360,11 +360,12 @@ GR_REGISTER_BLOCK(gr::blocks::math::MultiplyByMatrix, [T], [ float, double, std:
  *
  * `out[r] = sum over c of matrix[r][c] * in[c]` for each group, the groups following one another without overlap.
  * `matrix` is a `rows` x `columns` tensor; a graph file gives its entries as a list, row by row, and sets `rows`.
- * The block refuses an empty matrix and one that is neither 1-D nor 2-D under `matrix`, and a `rows` that is not the
- * first extent of a 2-D matrix, nor 0, or that does not divide the entries of a 1-D matrix under `rows`. The chunk sizes are `columns` in and `rows` out. A new matrix applies from the first call whose sample
- * counts are whole groups of it. The samples of a last group shorter than `columns` stay unconsumed at the end of
- * the stream. A tag at input index `i` lands at output index `(i / columns) * rows` with every key, and its
- * `gr:sample_rate` is scaled by `rows / columns`.
+ * A matrix that is empty, or neither 1-D nor 2-D, is refused under `matrix`. A `rows` other than 0 or the first extent
+ * of a 2-D matrix, or one that does not divide the entries of a 1-D matrix, is refused under `rows`. The chunk sizes
+ * are `columns` in and `rows` out. A new matrix applies from the first call whose sample counts are whole groups of
+ * it. The samples of a last group shorter than `columns` stay unconsumed at the end of the stream. A tag at input
+ * index `i` lands at output index `(i / columns) * rows` with every key, and its `gr:sample_rate` is scaled by
+ * `rows / columns`.
  */
 template<typename T>
 struct MultiplyByMatrix : Block<MultiplyByMatrix<T>, Resampling<1UZ, 1UZ, false>> {
