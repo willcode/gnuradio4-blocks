@@ -12,6 +12,7 @@ add_subdirectory(channel)
 add_subdirectory(digital)
 # after digital, whose targets the AX.25 module's QA chains link against
 add_subdirectory(ax25)
+add_subdirectory(ccsds)
 add_subdirectory(electrical)
 add_subdirectory(fec)
 add_subdirectory(fileio)
