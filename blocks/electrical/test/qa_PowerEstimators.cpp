@@ -318,6 +318,16 @@ const boost::ut::suite<"Power Metrics Estimators"> powerEstimatorTests = [] {
         expect(eq(std::ranges::count_if(rmsVoltageVec, [](T value) { return !std::isnan(value); }), static_cast<std::ptrdiff_t>(nIn / kFactor))) << "one output for each factor's worth of inputs";
     };
 
+    "PowerMetrics refuses a NaN sample rate"_test = [] {
+        PowerMetrics<float, 1UZ> block;
+        const float              before  = block.settings.sample_rate.value;
+        const auto               refused = block.set({{"sample_rate", std::numeric_limits<float>::quiet_NaN()}});
+        expect(fatal(!refused.has_value()));
+        expect(fatal(eq(refused.error().size(), 1UZ)));
+        expect(eq(refused.error()[0].key, std::string("sample_rate")));
+        expect(eq(block.settings.sample_rate.value, before)) << "the refused rate leaves the rate in force";
+    };
+
     "PowerFactor"_test = []<typename TestParam>() {
         using T                        = typename TestParam::first_type;
         constexpr std::size_t kNPhases = TestParam::second_type::value;
