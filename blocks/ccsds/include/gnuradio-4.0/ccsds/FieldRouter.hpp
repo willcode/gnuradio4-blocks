@@ -21,12 +21,7 @@
 #include <gnuradio-4.0/ccsds/RecordHelpers.hpp>
 
 /**
- * @brief `FieldRouter` routes a record by a CCSDS field that the decoder has written to metadata.
- *
- * One block serves two profiles, `"apid"` and `"virtual_channel"`. It has N output ports plus `other`, not one port
- * with a metadata filter. The ports are a `std::vector<PortOut<T, Async>>`. The routing is visible in the flowgraph.
- * The block reads the field once, and the branch is a port assignment. It evaluates no predicate per candidate. The
- * port set is fixed.
+ * @brief `FieldRouter` routes a CCSDS record by a field a frame or packet decoder wrote to its metadata.
  */
 namespace gr::blocks::ccsds {
 
@@ -42,8 +37,13 @@ and the block assigns it no guessed value. With `other` unconnected, the block d
 counts it.
 
 `n_outputs` sets the number of output ports, and `values` holds one value per port. The block refuses a `field` other
-than the two profiles under `field`, and under `values` one that is empty, holds another number of entries than
-`n_outputs`, repeats a value or holds a value wider than the field. A user changes `n_outputs` and `values` in one call.
+than the two profiles under `field`. A `values` that is empty, holds another number of entries than `n_outputs`,
+repeats a value or holds a value wider than the field is refused under `values`. A user changes `n_outputs` and
+`values` in one call.
+
+`nRouted[i]` counts the records sent to `outputs[i]`, and each applied change of the settings sets it back to zero.
+The block prints the nonzero counters at `stop()`. A change of `field` or `values` applies from the next work call.
+`n_outputs` changes only while the graph is stopped.
 */
 struct FieldRouter : Block<FieldRouter> {
     using Description = Doc<"Routes a CCSDS record by APID or virtual channel identifier, one output port per named value plus an `other` catch-all">;
@@ -83,7 +83,7 @@ struct FieldRouter : Block<FieldRouter> {
             return gr::Refused(s.values, "required: an empty routing table names no output");
         }
         if (values.size() != s.n_outputs.value) {
-            return gr::Refused(s.values, std::format("not one entry per output of the {} outputs: {}", s.n_outputs.value, values.size()));
+            return gr::Refused(s.values, std::format("not one entry per output port of n_outputs {}: {}", s.n_outputs.value, values.size()));
         }
         const gr::Size_t maxValue = maxValueOf(s.field.value);
         for (std::size_t i = 0UZ; i < values.size(); ++i) {
@@ -99,7 +99,7 @@ struct FieldRouter : Block<FieldRouter> {
         return std::nullopt;
     }
 
-    // the check holds `values` to one entry per output, so the table and the ports change together
+    // The check holds `values` to one entry per output. The table and the ports change in one call.
     void applySettings(const Settings& s) {
         if (s.n_outputs.changed()) {
             outputs.resize(static_cast<std::size_t>(s.n_outputs.value));
