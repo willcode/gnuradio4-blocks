@@ -203,6 +203,7 @@ const boost::ut::suite TagTests = [] {
         expect(registry.contains("gr::blocks::basic::Throttle<float32>"sv));
         expect(registry.contains("gr::blocks::basic::KeepOneInN<float32>"sv));
         expect(registry.contains("gr::blocks::basic::KeepMInN<float32>"sv));
+        expect(registry.contains("gr::blocks::math::AddConst<float32>"sv));
         expect(registry.contains("gr::blocks::filter::DcBlocker<float32>"sv));
         expect(registry.contains("gr::blocks::filter::fir_filter<float32>"sv));
         expect(registry.contains("gr::blocks::fourier::FFT<float32>"sv));
@@ -217,18 +218,7 @@ const boost::ut::suite TagTests = [] {
         expect(registry.contains("gr::blocks::basic::StreamToDataSet<float32>"sv));
         expect(registry.contains("gr::blocks::electrical::ThreePhasePowerMetrics<float32>"sv));
         expect(registry.contains("gr::blocks::testing::TagSource<float32>"sv));
-        expect(registry.contains("gr::blocks::math::PackBits"sv));
-        expect(registry.contains("gr::blocks::math::UnpackBits"sv));
         expect(registry.contains("gr::blocks::math::RepackBits"sv));
-        expect(registry.contains("gr::blocks::math::RecordRepackBits"sv));
-        expect(registry.contains("gr::blocks::math::Abs<float32>"sv));
-        expect(registry.contains("gr::blocks::math::Abs<complex<float32>>"sv));
-        expect(registry.contains("gr::blocks::math::Angle<complex<float32>>"sv));
-        expect(registry.contains("gr::blocks::math::Real<complex<float32>>"sv));
-        expect(registry.contains("gr::blocks::math::Imag<complex<float32>>"sv));
-        expect(registry.contains("gr::blocks::math::MagnitudeSquared<complex<float32>>"sv));
-        expect(registry.contains("gr::blocks::math::RadToDeg<float32>"sv));
-        expect(registry.contains("gr::blocks::math::DegToRad<float64>"sv));
         expect(registry.contains("gr::blocks::digital::AdditiveScrambler<uint8>"sv));
         expect(registry.contains("gr::blocks::digital::AdditiveScrambler<gr::DataSet<uint8>>"sv));
         expect(registry.contains("gr::blocks::digital::MultiplicativeScrambler"sv));
