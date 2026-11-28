@@ -2,14 +2,21 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <complex>
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <numbers>
+#include <optional>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/basic/NullSources.hpp>
+#include <gnuradio-4.0/testing/ArraySource.hpp>
 #include <gnuradio-4.0/testing/Delay.hpp>
 #include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/NullSources.hpp>
@@ -120,6 +127,51 @@ const boost::ut::suite<"testing flow blocks"> testingFlowBlocks = [] {
             expect(eq(it->second.value_or(0.f), streamRate)) << "the monitor rewrote the sample rate it forwarded";
         }
         expect(eq(nSeen, 1UZ)) << std::format("the sample_rate tag did not cross the monitor, sink saw {} tags", sink._tags.size());
+    };
+
+    "ArraySource gives each element the phase lead of a plane wave"_test = [] {
+        using CF                             = std::complex<float>;
+        constexpr gr::Size_t      kElements  = 3U;
+        constexpr gr::Size_t      kSamples   = 8U;
+        constexpr double          kFrequency = 0.125;
+        constexpr double          kAngleDeg  = 30.0;
+        const std::vector<double> angles{kAngleDeg};
+
+        Graph                                                       g;
+        auto&                                                       src = g.emplaceBlock<ArraySource<CF>>(property_map{{"num_elements", kElements}, {"angles", angles}, {"spacing", 0.5}, {"frequency", kFrequency}, {"n_samples", kSamples}});
+        std::vector<TagSink<CF, ProcessFunction::USE_PROCESS_ONE>*> sinks;
+        for (std::size_t k = 0UZ; k < kElements; ++k) {
+            sinks.push_back(&g.emplaceBlock<TagSink<CF, ProcessFunction::USE_PROCESS_ONE>>());
+            expect(g.connect(src, "out#" + std::to_string(k), *sinks.back(), "in").has_value()) << std::format("output {} connects", k);
+        }
+
+        gr::scheduler::Simple sch;
+        if (auto ret = sch.exchange(std::move(g)); !ret) {
+            throw std::runtime_error(std::format("failed to initialize scheduler: {}", ret.error()));
+        }
+        expect(sch.runAndWait().has_value());
+
+        const double sinTheta = std::sin(kAngleDeg * std::numbers::pi / 180.0);
+        for (std::size_t k = 0UZ; k < kElements; ++k) {
+            const auto& samples = sinks[k]->_samples;
+            expect(eq(samples.size(), static_cast<std::size_t>(kSamples))) << std::format("element {} ends after n_samples", k);
+            for (std::size_t n = 0UZ; n < std::min(samples.size(), static_cast<std::size_t>(kSamples)); ++n) {
+                const std::complex<double> expected = std::polar(1.0, 2.0 * std::numbers::pi * (kFrequency * static_cast<double>(n) + 0.5 * static_cast<double>(k) * sinTheta));
+                const CF                   got      = samples[n];
+                expect(lt(std::abs(std::complex<double>(got) - expected), 1e-6)) << std::format("element {} sample {}: {} {}", k, n, got.real(), got.imag());
+            }
+        }
+    };
+
+    "ArraySource refuses amplitudes that are not one per angle"_test = [] {
+        ArraySource<std::complex<float>> src(property_map{{"angles", std::vector<double>{10.0, -20.0}}, {"amplitudes", std::vector<double>{1.0, 0.5}}});
+        expect(src.check({}).has_value()) << "one amplitude per angle is taken";
+        const gr::settings::Rejected refused = gr::testing::setAndApply(src, property_map{{"amplitudes", std::vector<double>{1.0}}});
+        expect(eq(refused.size(), 1UZ));
+        if (!refused.empty()) {
+            expect(eq(refused.front().key, std::string("amplitudes")));
+        }
+        expect(eq(src.settings.amplitudes->size(), 2UZ)) << "a refused set leaves the amplitudes in force";
     };
 
     "Delay ends its hold when a stop is requested during it"_test = [] {

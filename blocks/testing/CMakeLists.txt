@@ -14,6 +14,7 @@ gr_add_block_library(
   MAKE_SHARED_LIBRARY
   ${GR4_BLOCK_STATIC_LIBRARY}
   HEADERS
+  include/gnuradio-4.0/testing/ArraySource.hpp
   include/gnuradio-4.0/testing/NullSources.hpp
   include/gnuradio-4.0/testing/TagMonitors.hpp
   include/gnuradio-4.0/testing/Delay.hpp
