@@ -1,0 +1,52 @@
+# A constant input of pi/4 into FrequencyModulator at its default sensitivity of 1. A tag on sample 4 sets the
+# sensitivity to 2. The graph couples the modulator's sensitivity to the tag's sensitivity key, and its parameters
+# leave the sensitivity at its default. Samples 0 to 3 advance the phase by pi/4 each, to pi. From sample 4 on, each sample
+# advances it by pi/2 from where it stands: -pi/2, 0, pi/2, pi and so on. A phase restarted at the change would put
+# out exp(j*pi/2) at sample 4 in place of exp(-j*pi/2). The tag reaches the sink at sample 4.
+blocks:
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source
+      values:
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+        - 0.7853981633974483
+      tags:
+        "4":
+          sensitivity: 2.0
+  - id: gr::blocks::analog::FrequencyModulator<float32>
+    parameters:
+      name: modulator
+    tag_couplings:
+      sensitivity: sensitivity
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: sink
+      expected: !!complex32
+        - (0.707106781, 0.707106781)
+        - (0.0, 1.0)
+        - (-0.707106781, 0.707106781)
+        - (-1.0, 0.0)
+        - (0.0, -1.0)
+        - (1.0, 0.0)
+        - (0.0, 1.0)
+        - (-1.0, 0.0)
+        - (0.0, -1.0)
+        - (1.0, 0.0)
+        - (0.0, 1.0)
+        - (-1.0, 0.0)
+      tolerance: 1.0e-6
+      tag_key: sensitivity
+      tag_indices: !!uint32 [4]
+connections:
+  - [source, out, modulator, in]
+  - [modulator, out, sink, in]

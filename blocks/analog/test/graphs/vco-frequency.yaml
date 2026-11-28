@@ -1,0 +1,153 @@
+# Two Vco chains at 8000 samples per second and a sensitivity of 2*pi*1000, which is 1000 Hz per unit input. The
+# phase step is pi/4 per sample at an input of 1.0 and pi/2 at 2.0.
+#
+# The complex Vco at an amplitude of 2 feeds QuadratureDemod at a gain of sample_rate/sensitivity. The discriminator
+# reads each step back as the input that made it, one sample late, since the phase advances after each sample. The
+# sink expects 0 and then the input: eight samples of 1.0 and seven of 2.0.
+#
+# The float Vco takes the same input and puts out 2*cos(phase): eight samples a cycle and then four.
+#
+# A third Vco runs at its default rate of 48000 and a sensitivity of 2*pi*6000, with the same step of pi/4 at an
+# input of 1.0. It takes 1.0 throughout. A gr:sample_rate tag on sample 6 sets its rate to 96000, which halves the step
+# to pi/8 from that sample on. Sample 6 sits at a phase of 3*pi/2, and the phase goes on from there. A Vco that
+# restarted its phase at the change would put out (1, 0) at sample 6 instead of (0, -1). The graph couples this Vco's
+# sample_rate to gr:sample_rate, and its parameters leave the rate at its default. The tag reaches the sink at sample 6.
+blocks:
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source
+      values:
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 2.0
+        - 2.0
+        - 2.0
+        - 2.0
+        - 2.0
+        - 2.0
+        - 2.0
+        - 2.0
+  - id: gr::blocks::analog::Vco<complex<float32>>
+    parameters:
+      name: vco_complex
+      sample_rate: !!float32 8000.0
+      sensitivity: 6283.185307179586
+      amplitude: !!float32 2.0
+  - id: gr::blocks::analog::QuadratureDemod<float32>
+    parameters:
+      name: discriminator
+      gain: !!float32 1.2732395447351628
+  - id: gr::blocks::testing::ExpectSink<float32>
+    parameters:
+      name: recovered
+      expected:
+        - 0.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 2.0
+        - 2.0
+        - 2.0
+        - 2.0
+        - 2.0
+        - 2.0
+        - 2.0
+      tolerance: 1.0e-6
+  - id: gr::blocks::analog::Vco<float32>
+    parameters:
+      name: vco_float
+      sample_rate: !!float32 8000.0
+      sensitivity: 6283.185307179586
+      amplitude: !!float32 2.0
+  - id: gr::blocks::testing::ExpectSink<float32>
+    parameters:
+      name: cosine
+      expected:
+        - 2.0
+        - 1.414213562
+        - 0.0
+        - -1.414213562
+        - -2.0
+        - -1.414213562
+        - 0.0
+        - 1.414213562
+        - 2.0
+        - 0.0
+        - -2.0
+        - 0.0
+        - 2.0
+        - 0.0
+        - -2.0
+        - 0.0
+      tolerance: 1.0e-6
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: constant
+      values:
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+        - 1.0
+      tags:
+        "6":
+          "gr:sample_rate": !!float32 96000.0
+  - id: gr::blocks::analog::Vco<complex<float32>>
+    parameters:
+      name: vco_retuned
+      sensitivity: 37699.11184307752
+    tag_couplings:
+      sample_rate: "gr:sample_rate"
+  - id: gr::blocks::testing::ExpectSink<complex<float32>>
+    parameters:
+      name: retuned
+      expected: !!complex32
+        - (1.0, 0.0)
+        - (0.707106781, 0.707106781)
+        - (0.0, 1.0)
+        - (-0.707106781, 0.707106781)
+        - (-1.0, 0.0)
+        - (-0.707106781, -0.707106781)
+        - (0.0, -1.0)
+        - (0.382683432, -0.923879533)
+        - (0.707106781, -0.707106781)
+        - (0.923879533, -0.382683432)
+        - (1.0, 0.0)
+        - (0.923879533, 0.382683432)
+        - (0.707106781, 0.707106781)
+        - (0.382683432, 0.923879533)
+        - (0.0, 1.0)
+        - (-0.382683432, 0.923879533)
+      tolerance: 1.0e-6
+      tag_key: "gr:sample_rate"
+      tag_indices: !!uint32 [6]
+connections:
+  - [source, out, vco_complex, in]
+  - [vco_complex, out, discriminator, in]
+  - [discriminator, out, recovered, in]
+  - [source, out, vco_float, in]
+  - [vco_float, out, cosine, in]
+  - [constant, out, vco_retuned, in]
+  - [vco_retuned, out, retuned, in]

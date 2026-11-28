@@ -18,3 +18,20 @@ gr_pin_test_optimization(qa_NoiseBlanker BUILD_TYPE)
 target_link_libraries(qa_NoiseBlanker PRIVATE gr-analog gr-testing)
 add_ut_test(qa_HardLimiter)
 target_link_libraries(qa_HardLimiter PRIVATE gr-analog gr-testing)
+add_ut_test(qa_FrequencyModulator)
+target_link_libraries(qa_FrequencyModulator PRIVATE gr-analog gr-testing)
+
+# each graph file runs hand-worked values through the modulator or the VCO into ExpectSinks
+foreach(_case frequency-modulator-demod frequency-modulator-retune vco-frequency)
+  string(
+    REPLACE "-"
+            "_"
+            _test
+            "${_case}")
+  gr_add_graph_test(
+    graph_analog_${_test}
+    graphs/${_case}.yaml
+    PLUGIN_DIRS
+    $<TARGET_FILE_DIR:GrAnalogBlocksShared>
+    $<TARGET_FILE_DIR:GrBasicBlocksShared>)
+endforeach()

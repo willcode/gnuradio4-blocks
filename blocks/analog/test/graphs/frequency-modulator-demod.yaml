@@ -1,0 +1,66 @@
+# FrequencyModulator at a sensitivity of 0.5 into QuadratureDemod at a gain of 1. The discriminator reads the phase
+# advance of each sample, which is the sensitivity times that sample's input. The sink expects 0.5 * x[n] from the
+# second sample on. The first output is 0, since the discriminator starts from a history of zero. Each advance stays
+# inside (-pi, pi), while the accumulated phase passes pi several times. The tags on samples 3 and 9 pass both blocks
+# at their own index.
+blocks:
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source
+      values:
+        - 1.0
+        - 2.0
+        - -3.0
+        - 4.0
+        - 6.0
+        - -6.0
+        - 0.25
+        - 5.5
+        - -1.0
+        - 3.0
+        - 2.0
+        - -5.0
+        - 0.5
+        - 6.2
+        - -6.2
+        - 1.0
+      tags:
+        "3":
+          mark: message
+        "9":
+          mark: message
+  - id: gr::blocks::analog::FrequencyModulator<float32>
+    parameters:
+      name: modulator
+      sensitivity: 0.5
+  - id: gr::blocks::analog::QuadratureDemod<float32>
+    parameters:
+      name: discriminator
+      gain: !!float32 1.0
+  - id: gr::blocks::testing::ExpectSink<float32>
+    parameters:
+      name: sink
+      expected:
+        - 0.0
+        - 1.0
+        - -1.5
+        - 2.0
+        - 3.0
+        - -3.0
+        - 0.125
+        - 2.75
+        - -0.5
+        - 1.5
+        - 1.0
+        - -2.5
+        - 0.25
+        - 3.1
+        - -3.1
+        - 0.5
+      tolerance: 1.0e-6
+      tag_key: mark
+      tag_indices: !!uint32 [3, 9]
+connections:
+  - [source, out, modulator, in]
+  - [modulator, out, discriminator, in]
+  - [discriminator, out, sink, in]
