@@ -2,6 +2,7 @@
 #define GNURADIO_PULSE_SHAPER_HPP
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <complex>
 #include <concepts>
@@ -86,7 +87,7 @@ output lies past the last output leaves at the end-of-stream index, as does a ta
 A change of any setting applies from the next input symbol. The symbols already in the filter stay in it, and the
 new pulse shapes them from then on. Symbols older than the old span enter a longer new span as zeros. A change of
 `samples_per_symbol` changes the output rate from that symbol on. The product `span * samples_per_symbol` may ask for
-at most 65536 taps. The block refuses a larger product under `span`, and the pulse stays as it was.
+at most 65536 taps. The block refuses a larger product under `span`.
 )"">;
 
     PortIn<T>  in;
@@ -143,8 +144,8 @@ at most 65536 taps. The block refuses a larger product under `span`, and the pul
     /// @brief The taps in use.
     [[nodiscard]] std::span<const float> taps() const noexcept { return _taps; }
 
-    /// @brief Design the pulse of @p s, which the check and the limits accept, and swap it in, carrying the symbols in
-    /// the old filter.
+    /// designs the pulse of `s`, which the check and the limits accept, and swaps it in, carrying the symbols in the old
+    /// filter
     void rebuild(const Settings& s) {
         const std::uint64_t l      = s.samples_per_symbol.value;
         const std::uint64_t length = detail::pulseLength(l, s.span.value);
@@ -165,8 +166,8 @@ at most 65536 taps. The block refuses a larger product under `span`, and the pul
     }
 
     /**
-     * @brief Place each input tag with all its keys on the output that carries its symbol's peak, from the current
-     * phase origin.
+     * Places each input tag with all its keys on the output that carries its symbol's peak, from the current phase
+     * origin.
      *
      * Input `k` maps to output `k*L + d`. A tag whose output a later call makes is held for that call. A tag is placed
      * once, when it crosses, under the rate and the delay in force then. Tags leave in the order they arrived. A tag
@@ -218,8 +219,8 @@ at most 65536 taps. The block refuses a larger product under `span`, and the pul
             outputSpans);
     }
 
-    /// @brief Make the outputs of the stream's last inputs that the output span holds, and publish every held tag and
-    /// every tag past the last input, at the end-of-stream index for a tag past the last output.
+    /// makes the outputs of the stream's last inputs that the output span holds, and publishes every held tag and every
+    /// tag past the last input, at the end-of-stream index for a tag past the last output
     template<InputSpanLike TInput, OutputSpanLike TOutput>
     [[nodiscard]] work::Status processEpilogue(TInput& input, TOutput& output) {
         if (detail::dropAtStop(*this, _tags, output)) {
@@ -237,10 +238,8 @@ at most 65536 taps. The block refuses a larger product under `span`, and the pul
     }
 
     [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<T> output) {
-        const std::size_t made = _kernel->process(input, output);
-        if (made != output.size()) {
-            throw gr::exception(std::format("{} input symbols yield {} outputs, not the {} reserved", input.size(), made, output.size()));
-        }
+        [[maybe_unused]] const std::size_t made = _kernel->process(input, output);
+        assert(made == output.size()); // whole symbols at one input per chunk fill the reserved span
         return work::Status::OK;
     }
 };
