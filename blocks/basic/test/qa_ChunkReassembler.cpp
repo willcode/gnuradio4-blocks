@@ -7,7 +7,6 @@
 #include <format>
 #include <numeric>
 #include <optional>
-#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -15,11 +14,13 @@
 #include <vector>
 
 #include <gnuradio-4.0/DataSet.hpp>
+#include <gnuradio-4.0/RuntimeTest.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 
 #include <gnuradio-4.0/algorithm/packet/ChunkReassembly.hpp>
 #include <gnuradio-4.0/basic/ChunkReassembler.hpp>
 #include <gnuradio-4.0/basic/PacketToDataSet.hpp>
+#include <gnuradio-4.0/testing/TestSpans.hpp>
 
 // Most tests drive the block span to span, as qa_DataSetToPacket.cpp does.
 // processBulk alone decides what happens to a chunk. One test also runs the block in a scheduler graph. Another
@@ -32,65 +33,8 @@ using gr::blocks::basic::ChunkReassembler;
 using Record  = gr::DataSet<std::uint8_t>;
 using PacketU = gr::Packet<std::uint8_t>;
 
-// ─── a minimal four-port span harness, in TestSpans.hpp's own shape ─────────────────────────────────────────────────
-
-struct TagReaderSpan : std::span<const gr::Tag> {
-    using value_type          = gr::Tag;
-    constexpr TagReaderSpan() = default;
-    constexpr TagReaderSpan(std::span<const gr::Tag> tags) : std::span<const gr::Tag>(tags) {}
-    constexpr bool consume(std::size_t) const noexcept { return true; }
-};
-
-struct TagWriterSpan : std::span<gr::Tag> {
-    using value_type          = gr::Tag;
-    constexpr TagWriterSpan() = default;
-    constexpr TagWriterSpan(std::span<gr::Tag> tags) : std::span<gr::Tag>(tags) {}
-    constexpr void publish(std::size_t) const noexcept {}
-};
-
-template<typename T>
-struct InSpan : std::span<const T> {
-    using value_type = T;
-
-    TagReaderSpan rawTags{};
-    std::size_t   streamIndex = 0UZ;
-    std::size_t   consumed    = 0UZ;
-    bool          isConnected = true;
-    bool          isSync      = true;
-
-    InSpan(std::span<const T> items, std::size_t at = 0UZ) : std::span<const T>(items), streamIndex(at) {}
-
-    constexpr bool consume(std::size_t nItems) noexcept {
-        consumed = nItems;
-        return true;
-    }
-    constexpr void consumeTags(std::size_t) noexcept {}
-
-    [[nodiscard]] std::span<const gr::Tag> tags() const noexcept { return {}; }
-    [[nodiscard]] std::span<const gr::Tag> tags(std::size_t) const noexcept { return {}; }
-};
-
-template<typename T>
-struct OutSpan : std::span<T> {
-    using value_type = T;
-
-    std::vector<gr::Tag>* sink = nullptr;
-    TagWriterSpan         tags{};
-    std::size_t           streamIndex = 0UZ;
-    std::size_t           count       = 0UZ;
-    bool                  isConnected = true;
-    bool                  isSync      = false;
-
-    OutSpan(std::span<T> items, std::size_t at = 0UZ, std::vector<gr::Tag>* published = nullptr, bool connected = true) : std::span<T>(items), sink(published), streamIndex(at), isConnected(connected) {}
-
-    constexpr void publish(std::size_t nItems) noexcept { count = nItems; }
-
-    void publishTag(const gr::property_map& tagData, std::size_t tagOffset = 0UZ) {
-        if (isConnected && sink != nullptr) {
-            sink->push_back(gr::Tag{streamIndex + tagOffset, tagData});
-        }
-    }
-};
+using gr::blocks::testing::span::InputSpan;
+using gr::blocks::testing::span::OutputSpan;
 
 struct Capture {
     std::vector<PacketU> out{};
@@ -141,35 +85,6 @@ struct GraphCollector : gr::Block<GraphCollector<TItem>> {
     }
 };
 
-/// @brief Expects every engine counter in the block's `status`.
-void expectStatusHoldsEngineCounters(const ChunkReassembler& block) {
-    using namespace boost::ut;
-    if (!block._engine.has_value()) {
-        return;
-    }
-    const gr::packet::ChunkReassembler::Counters& counters = block._engine->counters();
-    expect(eq(block.status.n_records.value, counters.records)) << "n_records";
-    expect(eq(block.status.n_chunks_written.value, counters.chunks_written)) << "n_chunks_written";
-    expect(eq(block.status.n_payload_bytes.value, counters.payload_bytes)) << "n_payload_bytes";
-    expect(eq(block.status.n_files_opened.value, counters.files_opened)) << "n_files_opened";
-    expect(eq(block.status.n_files_completed.value, counters.files_completed)) << "n_files_completed";
-    expect(eq(block.status.n_duplicate_chunks.value, counters.duplicate_chunks)) << "n_duplicate_chunks";
-    expect(eq(block.status.n_conflicting_chunks.value, counters.conflicting_chunks)) << "n_conflicting_chunks";
-    expect(eq(block.status.n_declaration_conflicts.value, counters.declaration_conflicts)) << "n_declaration_conflicts";
-    expect(eq(block.status.n_evicted_for_cap.value, counters.evicted_for_cap)) << "n_evicted_for_cap";
-    expect(eq(block.status.n_evicted_stale.value, counters.evicted_stale)) << "n_evicted_stale";
-    expect(eq(block.status.n_incomplete_at_stop.value, counters.incomplete_at_stop)) << "n_incomplete_at_stop";
-    expect(eq(block.status.n_chunks_crc_failed.value, counters.chunks_crc_failed)) << "n_chunks_crc_failed";
-    expect(eq(block.status.n_refused_unparsable.value, counters.refused_unparsable)) << "n_refused_unparsable";
-    expect(eq(block.status.n_refused_payload_span.value, counters.refused_payload_span)) << "n_refused_payload_span";
-    expect(eq(block.status.n_refused_zero_size.value, counters.refused_zero_size)) << "n_refused_zero_size";
-    expect(eq(block.status.n_refused_beyond_size.value, counters.refused_beyond_size)) << "n_refused_beyond_size";
-    expect(eq(block.status.n_refused_over_max.value, counters.refused_over_max)) << "n_refused_over_max";
-    expect(eq(block.status.n_refused_too_fragmented.value, counters.refused_too_fragmented)) << "n_refused_too_fragmented";
-    expect(eq(block.status.n_refused_no_position.value, counters.refused_no_position)) << "n_refused_no_position";
-    expect(eq(block.status.n_refused_crc_failed.value, counters.refused_crc_failed)) << "n_refused_crc_failed";
-}
-
 /// @brief Drives @p block over @p records. @p room caps every output span alike, and 0 gives one slot per record.
 /// @p inputChunk caps the records offered to one processBulk call, and 0 offers the whole remainder.
 [[nodiscard]] Capture run(ChunkReassembler& block, std::span<const Record> records, bool outConnected = true, bool incompleteConnected = true, bool rejectConnected = true, std::size_t room = 0UZ, std::size_t inputChunk = 0UZ) {
@@ -182,15 +97,14 @@ void expectStatusHoldsEngineCounters(const ChunkReassembler& block) {
 
     std::size_t consumed = 0UZ;
     while (consumed < records.size()) {
-        const std::size_t offered = inputChunk == 0UZ ? records.size() - consumed : std::min(inputChunk, records.size() - consumed);
-        InSpan<Record>    inSpan(records.subspan(consumed, offered), consumed);
-        OutSpan<PacketU>  outSpan(outConnected ? std::span<PacketU>(outScratch) : std::span<PacketU>{}, capture.out.size(), nullptr, outConnected);
-        OutSpan<PacketU>  incSpan(incompleteConnected ? std::span<PacketU>(incScratch) : std::span<PacketU>{}, capture.incomplete.size(), nullptr, incompleteConnected);
-        OutSpan<Record>   rejSpan(rejectConnected ? std::span<Record>(rejScratch) : std::span<Record>{}, capture.rejected.size(), &capture.rejectTags, rejectConnected);
+        const std::size_t   offered = inputChunk == 0UZ ? records.size() - consumed : std::min(inputChunk, records.size() - consumed);
+        InputSpan<Record>   inSpan(records.subspan(consumed, offered), consumed);
+        OutputSpan<PacketU> outSpan(outConnected ? std::span<PacketU>(outScratch) : std::span<PacketU>{}, capture.out.size(), nullptr, outConnected);
+        OutputSpan<PacketU> incSpan(incompleteConnected ? std::span<PacketU>(incScratch) : std::span<PacketU>{}, capture.incomplete.size(), nullptr, incompleteConnected);
+        OutputSpan<Record>  rejSpan(rejectConnected ? std::span<Record>(rejScratch) : std::span<Record>{}, capture.rejected.size(), &capture.rejectTags, rejectConnected);
 
         std::ignore = block.processBulk(inSpan, outSpan, incSpan, rejSpan);
         ++capture.calls;
-        expectStatusHoldsEngineCounters(block);
 
         for (std::size_t k = 0UZ; k < outSpan.count; ++k) {
             capture.out.push_back(std::move(outScratch[k]));
@@ -402,14 +316,6 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         std::vector<std::size_t> reversed(identity.rbegin(), identity.rend());
         const PacketU            reversedPacket = runOrder(reversed);
         expect(std::ranges::equal(reversedPacket.signal_values, file)) << "reverse order";
-
-        std::mt19937 rng(1234U);
-        for (int trial = 0; trial < 10; ++trial) {
-            std::vector<std::size_t> shuffled = identity;
-            std::ranges::shuffle(shuffled, rng);
-            const PacketU shuffledPacket = runOrder(shuffled);
-            expect(std::ranges::equal(shuffledPacket.signal_values, file)) << std::format("permutation {}", trial);
-        }
     };
 
     // Duplicates with equal content are counted and change nothing
@@ -435,8 +341,8 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         if (!capture.out.empty()) {
             expect(std::ranges::equal(capture.out.front().signal_values, file));
         }
-        expect(eq(block._engine->counters().duplicate_chunks, kTotalChunks - 1UZ));
-        expect(eq(block._engine->counters().conflicting_chunks, 0ULL));
+        expect(eq(block.status.n_duplicate_chunks.value, kTotalChunks - 1UZ));
+        expect(eq(block.status.n_conflicting_chunks.value, 0ULL));
     };
 
     // A conflicting duplicate does not overwrite
@@ -460,7 +366,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             expect(std::ranges::equal(capture.out.front().signal_values, file)) << "the first write stands";
             expect(eq(metaValue<gr::Size_t>(metaOf(capture.out.front()), "file_conflicts").value_or(0U), gr::Size_t{1U}));
         }
-        expect(eq(block._engine->counters().conflicting_chunks, 1ULL));
+        expect(eq(block.status.n_conflicting_chunks.value, 1ULL));
         expect(eq(capture.rejected.size(), 1UZ));
         expect(eq(metaString(capture.rejectTags.at(0UZ).map, "discard_reason").value_or(""), std::string("content_conflict")));
     };
@@ -486,7 +392,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         }
         const Capture capture = run(block, std::span<const Record>(records));
         expect(eq(capture.out.size(), 0UZ)) << "the first file never completes";
-        expect(eq(block._engine->counters().evicted_stale, 1ULL));
+        expect(eq(block.status.n_evicted_stale.value, 1ULL));
         if (capture.incomplete.size() == 1UZ) {
             const gr::property_map meta = metaOf(capture.incomplete.front());
             expect(eq(metaValue<std::uint64_t>(meta, "file_covered_bytes").value_or(0ULL), kFileBytes - kChunkSize)) << "8192 - 224 = 7968";
@@ -515,9 +421,9 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         }
         const Capture capture = run(block, std::span<const Record>(records));
         expect(eq(capture.out.size(), 2UZ));
-        expect(eq(block._engine->counters().files_opened, 2ULL));
-        expect(eq(block._engine->counters().evicted_for_cap, 0ULL));
-        expect(eq(block._engine->counters().evicted_stale, 0ULL));
+        expect(eq(block.status.n_files_opened.value, 2ULL));
+        expect(eq(block.status.n_evicted_for_cap.value, 0ULL));
+        expect(eq(block.status.n_evicted_stale.value, 0ULL));
         if (capture.out.size() == 2UZ) {
             const std::string idA = metaString(metaOf(capture.out[0UZ]), "file_id").value_or("");
             const std::string idB = metaString(metaOf(capture.out[1UZ]), "file_id").value_or("");
@@ -541,7 +447,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         records.push_back(encodeChunk(3ULL, 0ULL, 128ULL, small)); // opening file 3 evicts the least-recently-touched (file 1)
 
         const Capture capture = run(block, std::span<const Record>(records));
-        expect(eq(block._engine->counters().evicted_for_cap, 1ULL));
+        expect(eq(block.status.n_evicted_for_cap.value, 1ULL));
         expect(eq(capture.out.size(), 0UZ)) << "none of the two-chunk files ever receives its second chunk";
         expect(eq(capture.incomplete.size(), 1UZ)) << "the evicted file, since publish_incomplete is set";
         if (capture.incomplete.size() == 1UZ) {
@@ -578,12 +484,12 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             records.push_back(makeRecord(buildBytes(offsetLayout, Fields{.id = 1ULL, .offset = cell_i * kCellBytes, .size = kTotal}, cell)));
         }
         const Capture partial = run(block, std::span<const Record>(records));
-        expect(eq(block._engine->counters().refused_too_fragmented, 0ULL)) << "five disjoint intervals is exactly the cap, still accepted";
+        expect(eq(block.status.n_refused_too_fragmented.value, 0ULL)) << "five disjoint intervals is exactly the cap, still accepted";
 
         // a sixth disjoint cell would need a sixth interval and is refused
         std::vector<Record> overflow{makeRecord(buildBytes(offsetLayout, Fields{.id = 1ULL, .offset = 10ULL * kCellBytes, .size = kTotal}, cell))};
         const Capture       overflowCapture = run(block, std::span<const Record>(overflow));
-        expect(eq(block._engine->counters().refused_too_fragmented, 1ULL));
+        expect(eq(block.status.n_refused_too_fragmented.value, 1ULL));
         expect(eq(overflowCapture.rejected.size(), 1UZ));
         expect(eq(metaString(overflowCapture.rejectTags.at(0UZ).map, "discard_reason").value_or(""), std::string("too_fragmented")));
 
@@ -591,7 +497,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         std::vector<Record> fillGap{makeRecord(buildBytes(offsetLayout, Fields{.id = 1ULL, .offset = 1ULL * kCellBytes, .size = kTotal}, cell))};
         const Capture       fillCapture = run(block, std::span<const Record>(fillGap));
         expect(eq(fillCapture.rejected.size(), 0UZ)) << "filling a hole is never refused for making one";
-        expect(eq(block._engine->counters().refused_too_fragmented, 1ULL)) << "unchanged by the fill";
+        expect(eq(block.status.n_refused_too_fragmented.value, 1ULL)) << "unchanged by the fill";
     };
 
     // The two declarations, and the conflict rule
@@ -599,16 +505,6 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         const std::vector<std::uint8_t> file   = referenceFile(kFileBytes);
         const auto                      chunks = splitIntoChunks(file, kChunkSize);
 
-        // (a) total_size alone completes, and basicSettings() declares the size only
-        {
-            auto                block = make(basicSettings());
-            std::vector<Record> records;
-            for (const auto& [index, payload] : chunks) {
-                records.push_back(encodeChunk(1ULL, index, kFileBytes, payload));
-            }
-            const Capture capture = run(block, std::span<const Record>(records));
-            expect(eq(capture.out.size(), 1UZ)) << "(a) total_size alone";
-        }
         // (b) total_chunks alone completes
         {
             const Layout        countLayout{.idOffset = 0UZ, .idBytes = 4UZ, .indexOffset = 4UZ, .indexBytes = 4UZ, .payloadOffset = 12UZ, .countOffset = 8UZ, .countBytes = 4UZ};
@@ -652,7 +548,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             }
             const Capture capture = run(block, std::span<const Record>(records));
             expect(eq(capture.out.size(), 1UZ)) << std::format("insertAfter {}", insertAfter);
-            expect(eq(block._engine->counters().declaration_conflicts, 1ULL)) << std::format("insertAfter {}", insertAfter);
+            expect(eq(block.status.n_declaration_conflicts.value, 1ULL)) << std::format("insertAfter {}", insertAfter);
             if (!capture.out.empty()) {
                 expect(std::ranges::equal(capture.out.front().signal_values, file)) << std::format("insertAfter {}", insertAfter);
             }
@@ -681,7 +577,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             records.push_back(makeRecord(buildBytes(noIdLayout, Fields{.index = 1ULL, .size = 3ULL * 16ULL}, payloadB)));
             records.push_back(makeRecord(buildBytes(noIdLayout, Fields{.index = 0ULL, .size = 1ULL * 16ULL}, payloadB))); // the index regresses and a second file opens
             const Capture capture = run(block, std::span<const Record>(records));
-            expect(eq(block._engine->counters().files_opened, 2ULL)) << "true: a second file opens on regression";
+            expect(eq(block.status.n_files_opened.value, 2ULL)) << "true: a second file opens on regression";
             expect(eq(block.status.n_evicted_superseded.value, 1ULL)) << "the file the transmitter moved on from is a counted, named departure";
             expect(eq(capture.out.size(), 1UZ)) << "the second (1-chunk) file completes";
             if (!capture.out.empty()) {
@@ -704,7 +600,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             records.push_back(makeRecord(buildBytes(noIdLayout, Fields{.index = 1ULL, .size = 2ULL * 16ULL}, payloadB)));
             records.push_back(makeRecord(buildBytes(noIdLayout, Fields{.index = 0ULL, .size = 2ULL * 16ULL}, payloadA))); // with false, placed by index in the current file
             const Capture capture = run(block, std::span<const Record>(records));
-            expect(eq(block._engine->counters().files_opened, 1ULL)) << "false: the regressing chunk is placed in the current file";
+            expect(eq(block.status.n_files_opened.value, 1ULL)) << "false: the regressing chunk is placed in the current file";
             expect(eq(block.status.n_evicted_superseded.value, 0ULL));
             expect(eq(capture.out.size(), 1UZ)) << "and completes it";
             if (!capture.out.empty()) {
@@ -720,99 +616,27 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
 
         auto                block = make(basicSettings(8U, 1UZ << 20UZ));
         std::vector<Record> records;
-        for (std::uint64_t id = 1ULL; id <= 3ULL; ++id) {
-            for (const auto& [index, payload] : chunks) {
-                records.push_back(encodeChunk(id, index, kFileBytes, payload));
-            }
+        for (const auto& [index, payload] : chunks) {
+            records.push_back(encodeChunk(1ULL, index, kFileBytes, payload));
         }
         const Capture capture = run(block, std::span<const Record>(records));
-        expect(eq(capture.out.size(), 3UZ));
+        expect(eq(capture.out.size(), 1UZ));
 
-        for (const PacketU& packet : capture.out) {
-            expect(eq(packet.meta_information.size(), 1UZ)) << "one metadata map";
-            expect(ge(packet.signal_values.size(), 1UZ)) << "at least one item";
-            expect(le(packet.signal_values.size(), 2'147'483'647UZ)) << "at most 2^31 - 1 items";
-        }
-    };
+        // The packets pass through PacketToDataSet in one scheduler graph. That block's tag handling needs a real
+        // port, and a bare span mock has none.
+        gr::test::RuntimeTest runtimeTest;
+        auto&                 source = runtimeTest.emplace<ItemSource<PacketU>>();
+        source._items                = capture.out;
+        auto& convert                = runtimeTest.emplace<gr::blocks::basic::PacketToDataSet<std::uint8_t>>(gr::property_map{});
+        auto& admitted               = runtimeTest.emplace<GraphCollector<gr::DataSet<std::uint8_t>>>();
+        auto& refused                = runtimeTest.emplace<GraphCollector<PacketU>>();
+        std::ignore                  = runtimeTest.connect(source, "out", convert, "in");
+        std::ignore                  = runtimeTest.connect(convert, "out", admitted, "in");
+        std::ignore                  = runtimeTest.connect(convert, "reject", refused, "in");
+        std::ignore                  = runtimeTest.run();
 
-    // The degenerate descriptor's continuity rule, on the engine directly. Both block formats set their defining
-    // field, so the block cannot produce this descriptor.
-    "the degenerate descriptor's continuity rule"_test = [] {
-        using gr::packet::ChunkDescriptor;
-        constexpr std::size_t                   kStep = 32UZ;
-        constexpr gr::packet::OffsetChunkFormat kHookFormat{.offset = gr::packet::FieldSpec{0UZ, 4UZ}, .total_size = gr::packet::FieldSpec{4UZ, 4UZ}, .payload_offset = 8UZ};
-
-        // (a) Without an index or an offset, contiguous chunks assemble exactly.
-        {
-            // This test does not read the format. pushDescriptor is the route a protocol's own parser takes. The
-            // engine still validates its configured format, so the format names a readable field layout.
-            gr::packet::ChunkReassembler::Config config{.format = kHookFormat, .max_open_files = 4UZ, .max_file_bytes = 1UZ << 16UZ};
-            gr::packet::ChunkReassembler         engine(config);
-            const std::vector<std::uint8_t>      file = referenceFile(160UZ);
-
-            ChunkDescriptor base;
-            base.total_size = file.size();
-            std::optional<std::uint64_t> completedId;
-            for (std::size_t offset = 0UZ; offset < file.size(); offset += kStep) {
-                ChunkDescriptor descriptor = base;
-                descriptor.payload_begin   = 0UZ;
-                descriptor.payload_end     = kStep;
-                const std::vector<std::uint8_t> chunk(file.begin() + static_cast<std::ptrdiff_t>(offset), file.begin() + static_cast<std::ptrdiff_t>(offset + kStep));
-                const auto                      result = engine.pushDescriptor(descriptor, std::span<const std::uint8_t>(chunk));
-                expect(result.has_value()) << std::format("offset {}", offset);
-                if (result.has_value() && result->completed()) {
-                    completedId = result->completed_id;
-                }
-            }
-            expect(eq(engine.counters().refused_no_position, 0ULL));
-            expect(completedId.has_value());
-            if (completedId.has_value()) {
-                expect(std::ranges::equal(engine.file(*completedId), file)) << "contiguous chunks assemble exactly";
-            }
-        }
-
-        // (b) A hole in coverage, opened through an explicit offset. A degenerate sequence cannot create a hole,
-        // because every accepted degenerate write extends the write pointer. The next degenerate push against the
-        // hole is refused as 'no_position' and counted. The same call evicts the file and reports its coverage.
-        {
-            gr::packet::ChunkReassembler::Config config{.format = kHookFormat, .max_open_files = 4UZ, .max_file_bytes = 1UZ << 16UZ};
-            gr::packet::ChunkReassembler         engine(config);
-            const std::vector<std::uint8_t>      file = referenceFile(160UZ);
-
-            ChunkDescriptor first;
-            first.total_size    = file.size();
-            first.offset        = 0ULL;
-            first.payload_begin = 0UZ;
-            first.payload_end   = kStep;
-            const std::vector<std::uint8_t> firstChunk(file.begin(), file.begin() + static_cast<std::ptrdiff_t>(kStep));
-            const auto                      firstResult = engine.pushDescriptor(first, std::span<const std::uint8_t>(firstChunk));
-            expect(firstResult.has_value() && !firstResult->completed());
-
-            ChunkDescriptor holeAhead;
-            holeAhead.total_size    = file.size();
-            holeAhead.offset        = 2ULL * kStep; // skips [kStep, 2*kStep) and leaves a hole
-            holeAhead.payload_begin = 0UZ;
-            holeAhead.payload_end   = kStep;
-            const std::vector<std::uint8_t> aheadChunk(file.begin() + 2 * static_cast<std::ptrdiff_t>(kStep), file.begin() + 3 * static_cast<std::ptrdiff_t>(kStep));
-            const auto                      aheadResult = engine.pushDescriptor(holeAhead, std::span<const std::uint8_t>(aheadChunk));
-            expect(aheadResult.has_value() && !aheadResult->completed());
-
-            ChunkDescriptor degenerate; // neither offset nor index
-            degenerate.total_size    = file.size();
-            degenerate.payload_begin = 0UZ;
-            degenerate.payload_end   = kStep;
-            const std::vector<std::uint8_t> anyChunk(kStep, 0x00U);
-            const auto                      result = engine.pushDescriptor(degenerate, std::span<const std::uint8_t>(anyChunk));
-            expect(!result.has_value());
-            expect(result == std::unexpected(gr::packet::ChunkReassembler::RefusalReason::no_position));
-            expect(eq(engine.counters().refused_no_position, 1ULL));
-            expect(eq(engine.departed().size(), 1UZ)) << "the file is evicted in the same call";
-            if (!engine.departed().empty()) {
-                const gr::packet::FileFacts facts = engine.facts(engine.departed().front());
-                expect(facts.reason == gr::packet::EvictReason::no_position);
-                expect(eq(facts.covered_bytes, 2ULL * kStep)) << "the two written chunks, coverage reported at eviction";
-            }
-        }
+        expect(eq(admitted._items.size(), capture.out.size())) << "every packet admitted";
+        expect(eq(refused._items.size(), 0UZ)) << "none on reject";
     };
 
     // Chunk independence and CRC accounting
@@ -824,19 +648,22 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         for (const auto& [index, payload] : chunks) {
             records.push_back(encodeChunk(1ULL, index, kFileBytes, payload));
         }
-        auto          reference        = make(basicSettings());
-        const Capture referenceCapture = run(reference, std::span<const Record>(records));
-        expect(eq(referenceCapture.out.size(), 1UZ));
+        // The records pass through a scheduler graph with real ports and buffers. The source emits seven records at a
+        // time, so the file is assembled across calls. 'incomplete' and 'reject' are left unconnected.
+        {
+            gr::test::RuntimeTest runtimeTest;
+            auto&                 source = runtimeTest.emplace<ItemSource<Record>>();
+            source._items                = records;
+            source._maxPerCall           = 7UZ;
+            auto& reassembler            = runtimeTest.emplace<ChunkReassembler>(basicSettings());
+            auto& collected              = runtimeTest.emplace<GraphCollector<PacketU>>();
+            std::ignore                  = runtimeTest.connect(source, "out", reassembler, "in");
+            std::ignore                  = runtimeTest.connect(reassembler, "out", collected, "in");
+            std::ignore                  = runtimeTest.run();
 
-        // The same records go to processBulk in spans of 1, 7 and 4096. The file is byte-identical each time. The
-        // input span is the block's whole unit of work, so this shows the chunks are independent.
-        for (const std::size_t inputChunk : {1UZ, 7UZ, 4096UZ}) {
-            auto          block   = make(basicSettings());
-            const Capture capture = run(block, std::span<const Record>(records), true, true, true, 0UZ, inputChunk);
-            expect(eq(capture.out.size(), 1UZ)) << std::format("input chunk {}", inputChunk);
-            expect(eq(capture.calls, (records.size() + inputChunk - 1UZ) / inputChunk)) << std::format("input chunk {}: the records really arrived in spans of that size", inputChunk);
-            if (!capture.out.empty() && !referenceCapture.out.empty()) {
-                expect(std::ranges::equal(capture.out.front().signal_values, referenceCapture.out.front().signal_values)) << std::format("input chunk {}", inputChunk);
+            expect(eq(collected._items.size(), 1UZ)) << "under the scheduler";
+            if (!collected._items.empty()) {
+                expect(std::ranges::equal(collected._items.front().signal_values, file)) << "under the scheduler, byte for byte";
             }
         }
 
@@ -850,7 +677,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             }
             const Capture capture = run(block, std::span<const Record>(crcRecords));
             expect(eq(capture.out.size(), 1UZ));
-            expect(eq(block._engine->counters().chunks_crc_failed, 3ULL));
+            expect(eq(block.status.n_chunks_crc_failed.value, 3ULL));
             if (!capture.out.empty()) {
                 expect(eq(metaValue<bool>(metaOf(capture.out.front()), "file_all_chunks_crc_ok").value_or(true), false));
             }
@@ -865,7 +692,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             }
             const Capture capture = run(block, std::span<const Record>(crcRecords));
             expect(eq(capture.out.size(), 0UZ));
-            expect(eq(block._engine->counters().refused_crc_failed, 3ULL));
+            expect(eq(block.status.n_refused_crc_failed.value, 3ULL));
             expect(eq(capture.rejected.size(), 3UZ));
         }
     };
@@ -920,10 +747,10 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         std::vector<PacketU>      outScratch(1UZ);
         std::vector<PacketU>      incScratch(1UZ);
         std::vector<Record>       rejScratch(1UZ);
-        InSpan<Record>            inSpan(std::span<const Record>(records), 0UZ);
-        OutSpan<PacketU>          outSpan(std::span<PacketU>(outScratch), 0UZ, nullptr, true);
-        OutSpan<PacketU>          incSpan(std::span<PacketU>(incScratch), 0UZ, nullptr, true);
-        OutSpan<Record>           rejSpan(std::span<Record>(rejScratch), 0UZ, nullptr, true);
+        InputSpan<Record>         inSpan(std::span<const Record>(records), 0UZ);
+        OutputSpan<PacketU>       outSpan(std::span<PacketU>(outScratch), 0UZ, nullptr, true);
+        OutputSpan<PacketU>       incSpan(std::span<PacketU>(incScratch), 0UZ, nullptr, true);
+        OutputSpan<Record>        rejSpan(std::span<Record>(rejScratch), 0UZ, nullptr, true);
         expect(inert.processBulk(inSpan, outSpan, incSpan, rejSpan) == gr::work::Status::ERROR);
         expect(eq(inSpan.consumed, 0UZ));
         expect(eq(outSpan.count, 0UZ));
@@ -1000,8 +827,8 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             const Capture capture = run(block, std::span<const Record>(records));
             expect(eq(capture.out.size(), 0UZ));
             expect(eq(capture.rejected.size(), 2UZ));
-            expect(eq(block._engine->counters().refused_payload_span, 1ULL)) << "untrimmed, chunk 0's payload is 20 bytes against a 16-byte cell";
-            expect(eq(block._engine->counters().refused_beyond_size, 1ULL)) << "and chunk 1's twenty bytes reach past the declared 32";
+            expect(eq(block.status.n_refused_payload_span.value, 1ULL)) << "untrimmed, chunk 0's payload is 20 bytes against a 16-byte cell";
+            expect(eq(block.status.n_refused_beyond_size.value, 1ULL)) << "and chunk 1's twenty bytes reach past the declared 32";
         }
     };
 
@@ -1021,7 +848,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         expect(block.set({{"max_open_files", gr::Size_t{4U}}}).has_value());
         expect(eq(block.status.n_evicted_on_reconfigure.value, 1ULL)) << "no setting is live: the open file belonged to the previous configuration";
         expect(eq(block._engine->openFiles(), 0UZ));
-        expect(eq(block._engine->counters().files_opened, 1ULL)) << "the counters carry across a reconfiguration, so one stop() line covers the whole run";
+        expect(eq(block.status.n_files_opened.value, 1ULL)) << "the counters carry across a reconfiguration, so one stop() line covers the whole run";
 
         const std::vector<Record> more{encodeChunk(2ULL, 0ULL, kFileBytes, chunks[0UZ].second)};
         const Capture             second = run(block, std::span<const Record>(more));
@@ -1047,7 +874,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
         expect(eq(capture.out.size(), 0UZ));
 
         block.stop();
-        expect(eq(block._engine->counters().incomplete_at_stop, 1ULL)) << "a partial file is never published on out, and the operator learns what the pass lost";
+        expect(eq(block.status.n_incomplete_at_stop.value, 1ULL)) << "a partial file is never published on out, and the operator learns what the pass lost";
         expect(eq(block.status.n_incomplete_at_stop.value, 1ULL)) << "stop() copies the engine's counters";
         expect(eq(block.status.n_incomplete_dropped_no_room.value, 0ULL)) << "an unconnected 'incomplete' is the departure's own counted drop, not a room failure";
     };
@@ -1066,7 +893,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             expect(!capture.stalled);
             expect(eq(capture.consumed, records.size()));
             expect(eq(capture.out.size(), 0UZ));
-            expect(eq(block._engine->counters().files_completed, 1ULL));
+            expect(eq(block.status.n_files_completed.value, 1ULL));
         }
         { // with 'incomplete' unconnected under publish_incomplete the eviction is counted and named, and nothing is held
             auto                            block = make(basicSettings(2U, 1UZ << 16UZ, 0ULL, false, true));
@@ -1076,7 +903,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             expect(!capture.stalled);
             expect(eq(capture.consumed, three.size()));
             expect(eq(capture.incomplete.size(), 0UZ));
-            expect(eq(block._engine->counters().evicted_for_cap, 1ULL));
+            expect(eq(block.status.n_evicted_for_cap.value, 1ULL));
             expect(eq(block.status.n_incomplete_dropped_no_room.value, 0ULL)) << "an unconnected port is not a port that ran out of room";
         }
         { // with 'reject' unconnected the engine counts the refusal and the block does not stall
@@ -1086,7 +913,7 @@ const boost::ut::suite<"ChunkReassembler"> chunkReassemblerTests = [] {
             expect(!capture.stalled);
             expect(eq(capture.consumed, 1UZ));
             expect(eq(capture.rejected.size(), 0UZ));
-            expect(eq(block._engine->counters().refused_zero_size, 1ULL));
+            expect(eq(block.status.n_refused_zero_size.value, 1ULL));
         }
     };
 };

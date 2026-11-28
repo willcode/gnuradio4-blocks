@@ -17,6 +17,7 @@
 
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Graph.hpp>
+#include <gnuradio-4.0/RuntimeTest.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 
@@ -874,6 +875,96 @@ const boost::ut::suite<"DataSetToStream"> dataSetToStreamTests = [] {
             expect(!hasKey(mapAt(capture.tags, 0UZ), "gr:signal_min"));
             expect(!hasKey(mapAt(capture.tags, 0UZ), "gr:signal_max"));
         }
+    };
+};
+
+// ─── scheduler-driven tests ───────────────────────────────────────────────────────────────────────────────────────
+// StreamToDataSet runs with input_chunk_size 1 and inspects only tags at relative index 0. A hand-driven span with a
+// tag in mid-window would test nothing. These tests run under the scheduler.
+
+namespace {
+
+constexpr float       kRoundTripRate = 1'000.f;
+constexpr gr::Size_t  kRoundTripN    = 2048U;
+constexpr std::size_t kTrigger[]{200UZ, 1200UZ};
+
+[[nodiscard]] gr::Tag triggerTag(std::size_t index) {
+    return {index, {{gr::tag::TRIGGER_NAME.key(), std::string("CAPTURE")}, //
+                       {gr::tag::TRIGGER_TIME.key(), std::uint64_t{1ULL}}, //
+                       {gr::tag::TRIGGER_OFFSET.key(), 0.f},               //
+                       {gr::tag::TRIGGER_META_INFO.key(), gr::property_map{}}}};
+}
+
+[[nodiscard]] gr::Tag plainTag(std::size_t index, std::string label) { return {index, {{"planted", std::move(label)}}}; }
+
+/// @brief `source -> StreamToDataSet -> DataSetToStream -> sink`, run to completion.
+template<typename T>
+struct RoundTrip {
+    std::vector<T>       samples{};
+    std::vector<gr::Tag> tags{};
+};
+
+template<typename T>
+[[nodiscard]] RoundTrip<T> roundTrip(gr::Size_t nPre, gr::Size_t nPost, std::span<const gr::Tag> plantedTags) {
+    using namespace boost::ut;
+    gr::test::RuntimeTest runtime;
+
+    auto& source = runtime.emplace<gr::blocks::testing::TagSource<T, gr::blocks::testing::ProcessFunction::USE_PROCESS_BULK>>({{"sample_rate", kRoundTripRate}, {"n_samples_max", kRoundTripN}, {"name", "source"}, {"mark_tag", false}, {"repeat_tags", false}, {"verbose_console", false}});
+    source._tags = std::vector<gr::Tag>(plantedTags.begin(), plantedTags.end());
+
+    auto& extractor = runtime.emplace<gr::blocks::basic::StreamToDataSet<T>>({{"filter", std::string("CAPTURE")}, {"n_pre", nPre}, {"n_post", nPost}, {"sample_rate", kRoundTripRate}});
+    auto& restream  = runtime.emplace<gr::blocks::basic::DataSetToStream<T>>({{"boundary_label", std::string("record")}});
+    auto& sink      = runtime.emplace<gr::blocks::testing::TagSink<T, gr::blocks::testing::ProcessFunction::USE_PROCESS_BULK>>({{"name", "sink"}, {"log_tags", true}, {"log_samples", true}, {"verbose_console", false}});
+
+    expect(runtime.connect(source, "out", extractor, "in").has_value());
+    expect(runtime.connect(extractor, "out", restream, "in").has_value());
+    expect(runtime.connect(restream, "out", sink, "in").has_value());
+
+    expect(runtime.run().has_value());
+
+    RoundTrip<T> result;
+    result.samples.assign(sink._samples.begin(), sink._samples.end());
+    result.tags = sink._tags;
+    return result;
+}
+
+} // namespace
+
+const boost::ut::suite<"DataSetToStream round trip"> roundTripTests = [] {
+    using namespace boost::ut;
+    using namespace gr;
+    using namespace gr::blocks::testing;
+
+    // StreamToDataSet -> DataSetToStream, per record, as an integer identity
+    "a captured window comes back with its tags at o + (p - s)"_test = [] {
+        const auto check = []<typename T>(gr::Size_t nPre, gr::Size_t nPost) {
+            std::vector<Tag> planted{plainTag(kTrigger[0UZ] - 4UZ, "pre0"), triggerTag(kTrigger[0UZ]), plainTag(kTrigger[0UZ] + 3UZ, "in0"), //
+                plainTag(kTrigger[1UZ] - 4UZ, "pre1"), triggerTag(kTrigger[1UZ]), plainTag(kTrigger[1UZ] + 3UZ, "in1")};
+            std::ranges::sort(planted, {}, &Tag::index);
+
+            const RoundTrip<T> result = roundTrip<T>(nPre, nPost, std::span<const Tag>(planted));
+            const std::size_t  length = static_cast<std::size_t>(nPre) + static_cast<std::size_t>(nPost);
+            const std::string  label  = std::format("{} n_pre={} n_post={}", gr::meta::type_name<T>(), nPre, nPost);
+
+            expect(eq(result.samples.size(), 2UZ * length)) << label << ": two windows, concatenated";
+            for (std::size_t record = 0UZ; record < 2UZ; ++record) {
+                const std::size_t first  = kTrigger[record] - static_cast<std::size_t>(nPre); // s
+                const std::size_t origin = record * length;                                   // o
+                for (std::size_t j = 0UZ; j < length; ++j) {
+                    expect(eq(result.samples[origin + j], sampleValue<T>(first + j))) << label << std::format(": record {} sample {}", record, j);
+                }
+                const std::size_t              inside         = kTrigger[record] + 3UZ; // p, a planted non-trigger tag inside the window
+                const std::vector<std::size_t> plantedOffsets = offsetsOf(std::span<const Tag>(result.tags), "planted");
+                expect(that % (std::ranges::find(plantedOffsets, origin + (inside - first)) != plantedOffsets.end())) << label << std::format(": record {} tag at o + (p - s) = {}", record, origin + (inside - first));
+                // StreamToDataSet writes no trigger_name into meta_information, so this chain's records do not name
+                // their own detector and the boundary_label names the boundary. A producer that does
+                // write the key keeps it, which is the case below in the metadata-collision test.
+                expect(eq(readString(mapAt(std::span<const Tag>(result.tags), origin), "gr:trigger_name").value_or(""), std::string("record"))) << label;
+                expect(eq(read<gr::Size_t>(mapAt(std::span<const Tag>(result.tags), origin), "dataset_length").value_or(0U), static_cast<gr::Size_t>(length))) << label;
+            }
+        };
+        check.template operator()<float>(8U, 64U);
+        check.template operator()<float>(8U, 800U);
     };
 };
 
