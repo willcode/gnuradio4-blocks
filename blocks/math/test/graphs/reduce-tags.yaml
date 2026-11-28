@@ -1,0 +1,96 @@
+# Reduce tags: a tag at input index i lands at output index i / n. The source publishes one map at each listed
+# index, with the keys gr:trigger_name and mark.
+#   Sum<float32>, n 4, 14 samples: tags at 1 6 8 13 -> output 0 1 2 3; 13 is in the unconsumed remainder 12 13,
+#     so its tag goes to the end-of-stream index 3, which the sink records as index 3 without a sample.
+#     samples 1..14 -> 1+2+3+4 = 10, 5+6+7+8 = 26, 9+10+11+12 = 42
+#   Argmax<int16>, n 2, 7 samples: tags at 0 3 5 6 -> output 0 1 2 3; 6 is the unconsumed remainder, its tag at the end index 3.
+#     -1 4 | 0 0 | 9 -9 | 3 -> 1, 0, 0
+# The second sink of each chain checks that mark lands where gr:trigger_name does.
+blocks:
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source_f32
+      values: !!float32
+        - 1.0
+        - 2.0
+        - 3.0
+        - 4.0
+        - 5.0
+        - 6.0
+        - 7.0
+        - 8.0
+        - 9.0
+        - 10.0
+        - 11.0
+        - 12.0
+        - 13.0
+        - 14.0
+      tags:
+        "1":
+          "gr:trigger_name": frame
+          mark: frame
+        "6":
+          "gr:trigger_name": frame
+          mark: frame
+        "8":
+          "gr:trigger_name": frame
+          mark: frame
+        "13":
+          "gr:trigger_name": frame
+          mark: frame
+  - id: gr::blocks::math::Sum<float32>
+    parameters:
+      name: sum_f32
+      n: 4
+  - id: gr::blocks::testing::ExpectSink<float32>
+    parameters:
+      name: sink_f32
+      expected: !!float32 [10.0, 26.0, 42.0]
+      tag_key: "gr:trigger_name"
+      tag_indices: !!uint32 [0, 1, 2, 3]
+  - id: gr::blocks::testing::ExpectSink<float32>
+    parameters:
+      name: sink_f32_mark
+      expected: !!float32 [10.0, 26.0, 42.0]
+      tag_key: mark
+      tag_indices: !!uint32 [0, 1, 2, 3]
+  - id: gr::blocks::basic::VectorSource<int16>
+    parameters:
+      name: source_i16
+      values: [-1, 4, 0, 0, 9, -9, 3]
+      tags:
+        "0":
+          "gr:trigger_name": frame
+          mark: frame
+        "3":
+          "gr:trigger_name": frame
+          mark: frame
+        "5":
+          "gr:trigger_name": frame
+          mark: frame
+        "6":
+          "gr:trigger_name": frame
+          mark: frame
+  - id: gr::blocks::math::Argmax<int16>
+    parameters:
+      name: argmax_i16
+      n: 2
+  - id: gr::blocks::testing::ExpectSink<uint32>
+    parameters:
+      name: sink_i16
+      expected: !!uint32 [1, 0, 0]
+      tag_key: "gr:trigger_name"
+      tag_indices: !!uint32 [0, 1, 2, 3]
+  - id: gr::blocks::testing::ExpectSink<uint32>
+    parameters:
+      name: sink_i16_mark
+      expected: !!uint32 [1, 0, 0]
+      tag_key: mark
+      tag_indices: !!uint32 [0, 1, 2, 3]
+connections:
+  - [source_f32, out, sum_f32, in]
+  - [sum_f32, out, sink_f32, in]
+  - [sum_f32, out, sink_f32_mark, in]
+  - [source_i16, out, argmax_i16, in]
+  - [argmax_i16, out, sink_i16, in]
+  - [argmax_i16, out, sink_i16_mark, in]

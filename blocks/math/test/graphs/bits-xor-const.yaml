@@ -1,0 +1,38 @@
+# XorConst: out = in ^ constant, with constant 0x0F and 0xF0 repeated over the width of the type.
+#   the values in hex, as the bits of the type; the lists hold the same values in decimal.
+#   uint8, constant 0x0F:
+#     0x0F 0xF0 0xFF 0x00 0xA5 0x5A
+#     -> 0x00 0xFF 0xF0 0x0F 0xAA 0x55
+#   uint8, constant 0xF0:
+#     0x0F 0xF0 0xFF 0x00 0xA5 0x5A
+#     -> 0xFF 0x00 0x0F 0xF0 0x55 0xAA
+blocks:
+  - id: gr::blocks::basic::VectorSource<uint8>
+    parameters:
+      name: source0_u8
+      values: [15, 240, 255, 0, 165, 90]
+  - id: gr::blocks::math::XorConst<uint8>
+    parameters:
+      name: xor_const0_u8
+      constant: 15
+  - id: gr::blocks::testing::ExpectSink<uint8>
+    parameters:
+      name: sink0_u8
+      expected: [0, 255, 240, 15, 170, 85]
+  - id: gr::blocks::basic::VectorSource<uint8>
+    parameters:
+      name: source1_u8
+      values: [15, 240, 255, 0, 165, 90]
+  - id: gr::blocks::math::XorConst<uint8>
+    parameters:
+      name: xor_const1_u8
+      constant: 240
+  - id: gr::blocks::testing::ExpectSink<uint8>
+    parameters:
+      name: sink1_u8
+      expected: [255, 0, 15, 240, 85, 170]
+connections:
+  - [source0_u8, out, xor_const0_u8, in]
+  - [xor_const0_u8, out, sink0_u8, in]
+  - [source1_u8, out, xor_const1_u8, in]
+  - [xor_const1_u8, out, sink1_u8, in]

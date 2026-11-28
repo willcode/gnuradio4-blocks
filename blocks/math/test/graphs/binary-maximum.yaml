@@ -1,0 +1,78 @@
+# Maximum: out = the larger of a and b, sample by sample.
+#   int16:   a -3 0 7 -32768        b 2 -5 7 32767          -> 2 0 7 32767
+#   float32: a -1.5 0 2.25 -0.5     b 0.5 -3 2.25 -0.75     -> 0.5 0 2.25 -0.5
+#   NaN:     a NaN 1.5 NaN          b 2 NaN NaN             -> NaN 1.5 NaN, the sample of a, in both real types
+blocks:
+  - id: gr::blocks::basic::VectorSource<int16>
+    parameters:
+      name: source_a_i16
+      values: [-3, 0, 7, -32768]
+  - id: gr::blocks::basic::VectorSource<int16>
+    parameters:
+      name: source_b_i16
+      values: [2, -5, 7, 32767]
+  - id: gr::blocks::math::Maximum<int16>
+    parameters:
+      name: max_i16
+  - id: gr::blocks::testing::ExpectSink<int16>
+    parameters:
+      name: sink_i16
+      expected: [2, 0, 7, 32767]
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source_a_f32
+      values: !!float32 [-1.5, 0.0, 2.25, -0.5]
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source_b_f32
+      values: !!float32 [0.5, -3.0, 2.25, -0.75]
+  - id: gr::blocks::math::Maximum<float32>
+    parameters:
+      name: max_f32
+  - id: gr::blocks::testing::ExpectSink<float32>
+    parameters:
+      name: sink_f32
+      expected: !!float32 [0.5, 0.0, 2.25, -0.5]
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source_a_f32n
+      values: !!float32 [.nan, 1.5, .nan]
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source_b_f32n
+      values: !!float32 [2.0, .nan, .nan]
+  - id: gr::blocks::math::Maximum<float32>
+    parameters:
+      name: max_f32n
+  - id: gr::blocks::testing::ExpectSink<float32>
+    parameters:
+      name: sink_f32n
+      expected: !!float32 [.nan, 1.5, .nan]
+  - id: gr::blocks::basic::VectorSource<float64>
+    parameters:
+      name: source_a_f64n
+      values: !!float64 [.nan, 1.5, .nan]
+  - id: gr::blocks::basic::VectorSource<float64>
+    parameters:
+      name: source_b_f64n
+      values: !!float64 [2.0, .nan, .nan]
+  - id: gr::blocks::math::Maximum<float64>
+    parameters:
+      name: max_f64n
+  - id: gr::blocks::testing::ExpectSink<float64>
+    parameters:
+      name: sink_f64n
+      expected: !!float64 [.nan, 1.5, .nan]
+connections:
+  - [source_a_i16, out, max_i16, a]
+  - [source_b_i16, out, max_i16, b]
+  - [max_i16, out, sink_i16, in]
+  - [source_a_f32, out, max_f32, a]
+  - [source_b_f32, out, max_f32, b]
+  - [max_f32, out, sink_f32, in]
+  - [source_a_f32n, out, max_f32n, a]
+  - [source_b_f32n, out, max_f32n, b]
+  - [max_f32n, out, sink_f32n, in]
+  - [source_a_f64n, out, max_f64n, a]
+  - [source_b_f64n, out, max_f64n, b]
+  - [max_f64n, out, sink_f64n, in]

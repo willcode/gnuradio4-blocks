@@ -5,12 +5,16 @@ function(add_math_benchmark BM_NAME)
     PRIVATE gnuradio-options
             gnuradio-core
             gr-math
+            gr-testing
             ut
             ut-benchmark)
   target_compile_options(${BM_NAME} PRIVATE -O3)
 endfunction()
 
+add_math_benchmark(bm_Binary)
 add_math_benchmark(bm_BitPacking)
 target_link_libraries(bm_BitPacking PRIVATE gnuradio4::gr-testing)
+add_math_benchmark(bm_Reduce)
 add_math_benchmark(bm_Rotator)
+add_math_benchmark(bm_Stream)
 add_math_benchmark(bm_Unary)

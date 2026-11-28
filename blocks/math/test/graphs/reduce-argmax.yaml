@@ -1,0 +1,44 @@
+# Argmax: one uint32 output per group of n, the index within the group of its largest sample, the first of
+# equal ones. The samples past the last whole group stay unconsumed at the end of the stream.
+#   int16, n 4:   -3 7 7 -32768 | -5 -9 -1 -1 | 4 4           -> 1 (7 at 1 and 2), 2 (-1 at 2 and 3)
+#   float32, n 4: -1.5 0 2.25 2.25 | -0.75 -3 -0.75 -2 | 8 9 -> 2, 0 (-0.75 at 0 and 2); 8 9 unconsumed
+blocks:
+  - id: gr::blocks::basic::VectorSource<int16>
+    parameters:
+      name: source_i16
+      values: [-3, 7, 7, -32768, -5, -9, -1, -1, 4, 4]
+  - id: gr::blocks::math::Argmax<int16>
+    parameters:
+      name: argmax_i16
+      n: 4
+  - id: gr::blocks::testing::ExpectSink<uint32>
+    parameters:
+      name: sink_i16
+      expected: !!uint32 [1, 2]
+  - id: gr::blocks::basic::VectorSource<float32>
+    parameters:
+      name: source_f32
+      values: !!float32
+        - -1.5
+        - 0.0
+        - 2.25
+        - 2.25
+        - -0.75
+        - -3.0
+        - -0.75
+        - -2.0
+        - 8.0
+        - 9.0
+  - id: gr::blocks::math::Argmax<float32>
+    parameters:
+      name: argmax_f32
+      n: 4
+  - id: gr::blocks::testing::ExpectSink<uint32>
+    parameters:
+      name: sink_f32
+      expected: !!uint32 [2, 0]
+connections:
+  - [source_i16, out, argmax_i16, in]
+  - [argmax_i16, out, sink_i16, in]
+  - [source_f32, out, argmax_f32, in]
+  - [argmax_f32, out, sink_f32, in]

@@ -18,10 +18,15 @@ gr_add_block_library(
   MAKE_SHARED_LIBRARY
   ${GR4_BLOCK_STATIC_LIBRARY}
   HEADERS
+  include/gnuradio-4.0/math/Binary.hpp
   include/gnuradio-4.0/math/BitPacking.hpp
+  include/gnuradio-4.0/math/Bits.hpp
   include/gnuradio-4.0/math/ExpressionBlocks.hpp
   include/gnuradio-4.0/math/Math.hpp
+  include/gnuradio-4.0/math/MovingAverage.hpp
+  include/gnuradio-4.0/math/Reduce.hpp
   include/gnuradio-4.0/math/Rotator.hpp
+  include/gnuradio-4.0/math/Stream.hpp
   include/gnuradio-4.0/math/Unary.hpp
   LINK_LIBRARIES
   gr-math)

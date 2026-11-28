@@ -227,10 +227,11 @@ GR_REGISTER_BLOCK("gr::blocks::math::Subtract", gr::blocks::math::Subtract, [T],
 GR_REGISTER_BLOCK("gr::blocks::math::Multiply", gr::blocks::math::Multiply, [T], [ uint8_t, int16_t, int32_t, float, std::complex<float> ])
 GR_REGISTER_BLOCK("gr::blocks::math::Divide", gr::blocks::math::Divide, [T], [ uint8_t, int16_t, int32_t, float, std::complex<float> ])
 
-template<typename T, typename op>
-requires gr::arithmetic_or_complex_like<gr::meta::fundamental_base_value_type_t<T>>
-struct MathOpMultiPortImpl : Block<MathOpMultiPortImpl<T, op>, detail::MultiPortOpDroppedKeys<T, op>> {
-    using Description = Doc<R""(@brief Math block combining multiple inputs into a single output with a given operation
+namespace detail {
+/// the documentation of the multi-input block of `op`; a header that adds an operation specializes it
+template<typename op>
+struct MultiPortDescription {
+    using type = Doc<R""(@brief Math block combining multiple inputs into a single output with a given operation
 
     Depending on the operator op this block computes:
     - Multiply: out = in_1 * in_2 * in_3 * ...
@@ -245,6 +246,13 @@ struct MathOpMultiPortImpl : Block<MathOpMultiPortImpl<T, op>, detail::MultiPort
     dividend gives zero. Any other quotient, among them those of a zero, infinite or NaN operand, is std::divides', at
     the cost of the scalar division.
     )"">;
+};
+} // namespace detail
+
+template<typename T, typename op>
+requires gr::arithmetic_or_complex_like<gr::meta::fundamental_base_value_type_t<T>>
+struct MathOpMultiPortImpl : Block<MathOpMultiPortImpl<T, op>, detail::MultiPortOpDroppedKeys<T, op>> {
+    using Description = typename detail::MultiPortDescription<op>::type;
 
     // ports
     // The input vector starts at the default `n_inputs`. `applySettings` resizes it only when the value changes.
