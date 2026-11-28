@@ -127,3 +127,17 @@ gr_add_graph_test(
   "vector: "
   PLUGIN_DIRS
   $<TARGET_FILE_DIR:GrMathBlocksShared>)
+
+# the bit packers and Rotator publish the tags past their last input once at the end-of-stream index
+foreach(_graph bits-pack-end-tags rotator-end-tags)
+  string(
+    REPLACE "-"
+            "_"
+            _test
+            "${_graph}")
+  gr_add_graph_test(
+    graph_math_${_test}
+    graphs/${_graph}.yaml
+    PLUGIN_DIRS
+    $<TARGET_FILE_DIR:GrMathBlocksShared>)
+endforeach()

@@ -32,10 +32,22 @@ target_link_libraries(qa_Channelizer PRIVATE gr-filter gr-testing)
 add_ut_test(qa_FilterDcBlocker)
 target_link_libraries(qa_FilterDcBlocker PRIVATE gr-filter gr-testing)
 
-# behind a SampleDelay, PulseShaper forwards the tags past its last input at the end-of-stream index
-gr_add_graph_test(
-  graph_filter_pulse_shaper_end_tags
-  graphs/pulse-shaper-end-tags.yaml
-  PLUGIN_DIRS
-  $<TARGET_FILE_DIR:GrFilterBlocksShared>
-  $<TARGET_FILE_DIR:GrBasicBlocksShared>)
+# each filter publishes the tags past its last output, and those past its last input, once at the end-of-stream index
+foreach(
+  _graph
+  fir-filter-end-tags
+  time-domain-fir-end-tags
+  pulse-shaper-end-tags
+  rational-resampler-end-tags
+  staged-decimator-end-tags)
+  string(
+    REPLACE "-"
+            "_"
+            _test
+            "${_graph}")
+  gr_add_graph_test(
+    graph_filter_${_test}
+    graphs/${_graph}.yaml
+    PLUGIN_DIRS
+    $<TARGET_FILE_DIR:GrFilterBlocksShared>)
+endforeach()
