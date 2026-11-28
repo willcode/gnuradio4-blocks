@@ -13,8 +13,8 @@
 # above the noise out to 178 kHz. It would set the floor over a third of the band, and the flat floor
 # of the noise row would not be the AWGN's. At 2 Hz the skirt crosses the floor 18 kHz out. The skirt
 # shows at the foot of the line, and past it the floor is the configured noise. The picture is
-# therefore a calibration. qa_ExampleGraphs reads the tone's power and the noise floor from these
-# records and checks them against the numbers below.
+# therefore a calibration. The tone's power and the noise floor of these records match the numbers
+# below.
 #
 # The estimate is Welch's, with 1024-point Hann segments at half overlap and eight per record. Each
 # record carries `sample_rate`, `sample_start`, `n_averaged` and `enbw_bins` in its metadata.

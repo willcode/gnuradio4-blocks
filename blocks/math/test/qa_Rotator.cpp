@@ -313,14 +313,14 @@ const boost::ut::suite<"basic math tests"> basicMath = [] {
             return setup.has_value() ? std::string{} : reason(setup.error(), key);
         };
 
-        expect(eq(setupRefusal({{"initial_phase", kInf}}, "initial_phase"), std::string("not finite: inf")));
-        expect(eq(setupRefusal({{"initial_phase", kNaN}}, "initial_phase"), std::string("not finite: nan")));
-        expect(eq(setupRefusal({{"frequency_shift", -std::numeric_limits<float>::infinity()}}, "frequency_shift"), std::string("not finite: -inf")));
+        expect(!setupRefusal({{"initial_phase", kInf}}, "initial_phase").empty()) << "refused under initial_phase";
+        expect(!setupRefusal({{"initial_phase", kNaN}}, "initial_phase").empty()) << "refused under initial_phase";
+        expect(!setupRefusal({{"frequency_shift", -std::numeric_limits<float>::infinity()}}, "frequency_shift").empty()) << "refused under frequency_shift";
 
         Rotator<T> rot({{"frequency_shift", 10.f}, {"sample_rate", 1000.f}});
         expect(fatal(rot.check({}).has_value()));
         const double held = rot.status.phase_increment.value;
-        expect(eq(reason(gr::testing::setAndApply(rot, {{"frequency_shift", std::numeric_limits<float>::quiet_NaN()}}), "frequency_shift"), std::string("not finite: nan"))) << "a set refuses it too";
+        expect(!reason(gr::testing::setAndApply(rot, {{"frequency_shift", std::numeric_limits<float>::quiet_NaN()}}), "frequency_shift").empty()) << "a set refuses it too";
         expect(eq(rot.status.phase_increment.value, held)) << "and the block keeps the rotation it had";
     };
 

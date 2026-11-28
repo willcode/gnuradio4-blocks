@@ -47,9 +47,8 @@ public:
         return static_cast<float>(y);
     }
 
-    // Runs inPhase over the real parts and quadrature over the imaginary parts of a block in place. It is the
-    // recurrence of processOne, with the state of both kept in registers for the block. The two recurrences are
-    // independent, and their latencies overlap.
+    // Runs inPhase over the real parts and quadrature over the imaginary parts of `samples` in place, the recurrence of
+    // processOne on each part. A blocker whose cutoff was refused passes its part through.
     static void processComplex(DcBlocker& inPhase, DcBlocker& quadrature, std::span<std::complex<float>> samples) noexcept {
         if (!inPhase._blocking || !quadrature._blocking) {
             for (std::complex<float>& sample : samples) {
