@@ -252,21 +252,20 @@ int main() {
     // A configuration the blocks cannot honor is refused under the setting at fault, by the check or,
     // for a code the adapter cannot build, by the apply hook with the adapter's error naming the family.
     "a broken configuration is refused under the setting that breaks it"_test = [] {
-        const auto refuses = [](const gr::settings::Rejected& rejected, std::string_view key, std::string_view what) {
-            expect(!reasonFor(rejected, key).empty()) << what << "is refused under" << key << gr::settings::describeRejected(rejected);
-        };
-        refuses(refusedAtSetup<LdpcEncode>({}), "standard", "required", "a matrix named by neither setting");
-        refuses(refusedAtSetup<LdpcEncode>({{"standard", std::string("ccsds_128_64")}, {"alist_path", std::string("/tmp/other.alist")}}), "alist_path", "one matrix", "a matrix named twice");
-        refuses(refusedAtSetup<LdpcEncode>({{"alist_path", std::string("/nonexistent/matrix.alist")}}), "alist_path", "LDPC", "a matrix file that does not exist");
-        refuses(refusedAtSetup<LdpcDecode>({{"standard", std::string("no_such_code")}}), "standard", "not one of", "a construction the release does not ship");
-        refuses(refusedAtSetup<LdpcDecode>(ldpcDecode("ccsds_128_64", "gallager_z")), "decoder", "not one of", "an unknown decoder");
-        refuses(refusedAtSetup<PolarEncode>({{"n", gr::Size_t{1000U}}, {"k", gr::Size_t{500U}}}), "n", "not a power of 2", "a codeword length that is no power of two");
-        refuses(refusedAtSetup<PolarDecode>({{"n", gr::Size_t{256U}}, {"k", gr::Size_t{256U}}}), "k", "out of range", "a payload as long as the codeword");
-        refuses(refusedAtSetup<PolarDecode>({{"n", gr::Size_t{256U}}, {"k", gr::Size_t{128U}}, {"decoder", std::string("ca_scl")}}), "crc_width", "needs a CRC", "an aided list decoder without a CRC");
+        const auto refuses = [](const gr::settings::Rejected& rejected, std::string_view key, std::string_view what) { expect(!reasonFor(rejected, key).empty()) << what << "is refused under" << key << gr::settings::describeRejected(rejected); };
+        refuses(refusedAtSetup<LdpcEncode>({}), "standard", "a matrix named by neither setting");
+        refuses(refusedAtSetup<LdpcEncode>({{"standard", std::string("ccsds_128_64")}, {"alist_path", std::string("/tmp/other.alist")}}), "alist_path", "a matrix named twice");
+        refuses(refusedAtSetup<LdpcEncode>({{"alist_path", std::string("/nonexistent/matrix.alist")}}), "alist_path", "a matrix file that does not exist");
+        refuses(refusedAtSetup<LdpcDecode>({{"standard", std::string("no_such_code")}}), "standard", "a construction the release does not ship");
+        refuses(refusedAtSetup<LdpcDecode>(ldpcDecode("ccsds_128_64", "gallager_z")), "decoder", "an unknown decoder");
+        refuses(refusedAtSetup<PolarEncode>({{"n", gr::Size_t{1000U}}, {"k", gr::Size_t{500U}}}), "n", "a codeword length that is no power of two");
+        refuses(refusedAtSetup<PolarDecode>({{"n", gr::Size_t{256U}}, {"k", gr::Size_t{256U}}}), "k", "a payload as long as the codeword");
+        refuses(refusedAtSetup<PolarDecode>({{"n", gr::Size_t{256U}}, {"k", gr::Size_t{128U}}, {"decoder", std::string("ca_scl")}}), "crc_width", "an aided list decoder without a CRC");
+        refuses(refusedAtSetup<PolarDecode>({{"n", gr::Size_t{256U}}, {"k", gr::Size_t{128U}}, {"decoder", std::string("scl")}, {"list_size", gr::Size_t{6U}}}), "list_size", "a list of 6 paths");
         // The CRC kernel reads whole bytes. An aided payload that is not a whole number of bytes is refused at
         // configure time, not silently truncated.
-        refuses(refusedAtSetup<PolarEncode>(merged({{"n", gr::Size_t{256U}}, {"k", gr::Size_t{125U}}}, crcSettings())), "crc_width", "whole bytes", "an aided payload of 109 bits");
-        refuses(refusedAtSetup<PolarEncode>({{"n", gr::Size_t{2048U}}, {"k", gr::Size_t{512U}}, {"frozen_construction", std::string("5g")}}), "frozen_construction", "Polar", "a 5G sequence the release does not ship");
+        refuses(refusedAtSetup<PolarEncode>(merged({{"n", gr::Size_t{256U}}, {"k", gr::Size_t{125U}}}, crcSettings())), "crc_width", "an aided payload of 109 bits");
+        refuses(refusedAtSetup<PolarEncode>({{"n", gr::Size_t{2048U}}, {"k", gr::Size_t{512U}}, {"frozen_construction", std::string("5g")}}), "frozen_construction", "a 5G sequence the release does not ship");
         // A construction that should be available builds; reading the adapter's code cannot confirm that the release
         // ships it.
         const auto builds = [](const gr::settings::Rejected& rejected, std::string_view what) { expect(rejected.empty()) << "the wrap cannot build" << what << gr::settings::describeRejected(rejected); };

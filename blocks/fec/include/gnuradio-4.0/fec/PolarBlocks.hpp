@@ -85,6 +85,9 @@ template<typename TSettings>
     if ((decoder == "scl" || aided) && listSize == 0UZ) {
         return gr::Refused("list_size", "0 under a list decoder");
     }
+    if ((decoder == "scl" || aided) && (listSize & (listSize - 1UZ)) != 0UZ) {
+        return gr::Refused("list_size", std::format("not a power of 2: {}", listSize));
+    }
     return std::nullopt;
 }
 

@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 #include <gnuradio-4.0/Message.hpp>
@@ -77,7 +78,11 @@ const std::map<std::string, std::string>& ldpcCatalog() {
         return std::unexpected(gr::Error(std::format("LDPC: 'standard' names {} and 'alist_path' names {} — a code is one matrix, not two", settings.standard, settings.alistPath)));
     }
     if (!settings.alistPath.empty()) {
-        if (!std::filesystem::exists(settings.alistPath)) {
+        std::error_code error;
+        if (!std::filesystem::exists(settings.alistPath, error)) {
+            if (error) {
+                return std::unexpected(gr::Error(std::format("LDPC: alist_path '{}' cannot be checked: {}", settings.alistPath, error.message())));
+            }
             return std::unexpected(gr::Error(std::format("LDPC: alist_path '{}' does not exist", settings.alistPath)));
         }
         return settings.alistPath;
@@ -97,8 +102,12 @@ const std::map<std::string, std::string>& ldpcCatalog() {
     if (directory.empty()) {
         return std::unexpected(gr::Error(std::format("LDPC: standard '{}' names a matrix the release ships, but this build was configured without the release's matrix directory; use alist_path", settings.standard)));
     }
-    std::string path = (std::filesystem::path(directory) / entry->second).string();
-    if (!std::filesystem::exists(path)) {
+    std::string     path = (std::filesystem::path(directory) / entry->second).string();
+    std::error_code error;
+    if (!std::filesystem::exists(path, error)) {
+        if (error) {
+            return std::unexpected(gr::Error(std::format("LDPC: standard '{}' should be at '{}', which cannot be checked: {}", settings.standard, path, error.message())));
+        }
         return std::unexpected(gr::Error(std::format("LDPC: standard '{}' should be at '{}' and is not there", settings.standard, path)));
     }
     return path;
