@@ -33,6 +33,17 @@ target_link_libraries(
           gnuradio4::gr-filter
           gnuradio4::gr-testing)
 
+# The OFDM recipes test. The composites load, and the numerology reaches every interior block. The test links the shared
+# library and calls its init function, which registers the interior registry ids the recipes name.
+add_ut_test(qa_OfdmRecipes)
+target_link_libraries(qa_OfdmRecipes PRIVATE gnuradio-core gnuradio4::gr-ofdm gnuradio4::GrOfdmBlocksShared)
+set_tests_properties(qa_OfdmRecipes PROPERTIES ENVIRONMENT
+                                               "RECIPES_SOURCE_PATH=${CMAKE_CURRENT_SOURCE_DIR}/../../recipes")
+# Under Emscripten the test reads the recipes directory through Node's file system.
+if(EMSCRIPTEN)
+  target_link_options(qa_OfdmRecipes PRIVATE "SHELL:-s NODERAWFS=1")
+endif()
+
 # SchmidlCoxSync forwards the tags its delay carries past the last output at the end-of-stream index.
 gr_add_graph_test(
   graph_ofdm_schmidl_cox_sync_end_tags
