@@ -2,6 +2,7 @@
 
 #include <gnuradio-4.0/sdr/DcBlocker.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -9,6 +10,8 @@
 #include <format>
 #include <numbers>
 #include <print>
+#include <span>
+#include <vector>
 
 // The blocker is measured at the rate and the cutoff a radio uses, 10 Hz on 2 MS/s, and at a hundred times that
 // cutoff. A tone of amplitude 0.3 at 100 kHz rides on a DC term of 0.5; what the blocker must do is remove the
