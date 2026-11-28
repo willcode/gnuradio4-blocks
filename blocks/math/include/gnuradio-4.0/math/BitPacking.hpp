@@ -70,6 +70,12 @@ struct RepackTagRoute {
 
     template<typename TInputSpans, typename TOutputSpans>
     void forward(const gr::math::BitRepack& cfg, TInputSpans& inputSpans, TOutputSpans& outputSpans, std::size_t processedIn) {
+        bool noOutput = true;
+        gr::for_each_writer_span([&noOutput](auto& span) { noOutput = noOutput && span.size() == 0UZ; }, outputSpans);
+        if (processedIn == 0UZ && noOutput) {
+            releaseAtEndOfStream(inputSpans, outputSpans);
+            return;
+        }
         // Both positions move on every call, tagged or not, which counts a wrap that falls between two tags.
         gr::for_each_reader_span(
             [this](auto& span) {
@@ -134,6 +140,45 @@ struct RepackTagRoute {
             outputSpans);
 
         pending = std::move(deferred);
+    }
+
+    /// The end-of-stream call: every held tag, and every tag the input holds at or past its read position, leaves at
+    /// the end-of-stream index, less its `end_of_stream` key, which the framework publishes itself.
+    template<typename TInputSpans, typename TOutputSpans>
+    void releaseAtEndOfStream(TInputSpans& inputSpans, TOutputSpans& outputSpans) {
+        const std::pmr::string    endOfStream = static_cast<std::pmr::string>(gr::tag::END_OF_STREAM);
+        std::vector<property_map> remaining;
+        for (auto& tag : pending) {
+            remaining.push_back(std::move(tag.second));
+        }
+        pending.clear();
+        gr::for_each_reader_span(
+            [&remaining, &endOfStream](auto& span) {
+                if (!span.isSync || !span.isConnected) {
+                    return;
+                }
+                for (const gr::Tag& tag : span.rawTags) {
+                    if (tag.index < span.streamIndex) { // placed by an earlier call
+                        continue;
+                    }
+                    property_map map = tag.map;
+                    map.erase(endOfStream);
+                    if (!map.empty()) {
+                        remaining.push_back(std::move(map));
+                    }
+                }
+            },
+            inputSpans);
+        gr::for_each_writer_span(
+            [&remaining](auto& span) {
+                if (!span.isSync || !span.isConnected) {
+                    return;
+                }
+                for (const property_map& map : remaining) {
+                    span.publishTag(map, 0UZ);
+                }
+            },
+            outputSpans);
     }
 };
 
