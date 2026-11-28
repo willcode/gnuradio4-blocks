@@ -6,18 +6,24 @@
 #include <format>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Exception.hpp>
 #include <gnuradio-4.0/ccsds/Frames.hpp>
 #include <gnuradio-4.0/ccsds/SpacePackets.hpp>
-#include <gnuradio-4.0/digital/CrcBlocks.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
+
+#include "RefusalChecks.hpp"
 
 using Record = gr::DataSet<std::uint8_t>;
 using gr::blocks::testing::span::InputSpan;
 using gr::blocks::testing::span::OutputSpan;
+using qa_ccsds::expectRefused;
+using qa_ccsds::reasonFor;
+using qa_ccsds::refusedAtSetup;
 
 namespace {
 
@@ -622,11 +628,14 @@ const boost::ut::suite<"CcsdsFrames"> ccsdsFramesTests = [] {
     };
 
     "the encoders refuse what they cannot write"_test = [] {
-        expect(throws([] { std::ignore = make<TmFrameEncode>({{"frame_length", gr::Size_t{20}}, {"spacecraft_id", gr::Size_t{1024}}, {"virtual_channel", gr::Size_t{1}}}); })) << "a TM spacecraft identifier past ten bits";
-        expect(throws([] { std::ignore = make<AosFrameEncode>({{"frame_length", gr::Size_t{30}}, {"spacecraft_id", gr::Size_t{256}}, {"virtual_channel", gr::Size_t{1}}, {"data_unit", std::string("m_pdu")}}); })) << "an AOS spacecraft identifier past eight bits";
+        expectRefused(refusedAtSetup<TmFrameEncode>({{"frame_length", gr::Size_t{20}}, {"spacecraft_id", gr::Size_t{1024}}, {"virtual_channel", gr::Size_t{1}}}), "spacecraft_id", "a TM spacecraft identifier past ten bits");
+        expectRefused(refusedAtSetup<AosFrameEncode>({{"frame_length", gr::Size_t{30}}, {"spacecraft_id", gr::Size_t{256}}, {"virtual_channel", gr::Size_t{1}}, {"data_unit", std::string("m_pdu")}}), "spacecraft_id", "an AOS spacecraft identifier past eight bits");
         expect(nothrow([] { std::ignore = make<AosFrameEncode>({{"frame_length", gr::Size_t{30}}, {"spacecraft_id", gr::Size_t{255}}, {"virtual_channel", gr::Size_t{1}}, {"data_unit", std::string("m_pdu")}}); })) << "255 is the widest an eight-bit field holds";
 
-        auto                      tm     = make<TmFrameEncode>({{"frame_length", gr::Size_t{20}}, {"spacecraft_id", gr::Size_t{42}}, {"virtual_channel", gr::Size_t{1}}});
+        auto                   tm     = make<TmFrameEncode>({{"frame_length", gr::Size_t{20}}, {"spacecraft_id", gr::Size_t{42}}, {"virtual_channel", gr::Size_t{1}}});
+        const gr::property_map before = gr::testing::inForce(tm);
+        expectRefused(gr::testing::setAndApply(tm, {{"spacecraft_id", gr::Size_t{1024}}}), "spacecraft_id", "a set of a TM spacecraft identifier past ten bits");
+        expect(gr::testing::inForce(tm) == before) << "the refused set leaves the settings in force";
         const std::vector<Record> frames = drive1(tm, std::vector<Record>{recordOf(std::vector<std::uint8_t>(14UZ, 0U), {{"ccsds_first_header_pointer", gr::Size_t{5000}}})});
         expect(eq(frames.size(), 1UZ)) << "a pointer key the eleven-bit field cannot hold reads as absent, and the frame is still built";
         expect(eq(tm.nBadPointerKey, std::uint64_t{1}));

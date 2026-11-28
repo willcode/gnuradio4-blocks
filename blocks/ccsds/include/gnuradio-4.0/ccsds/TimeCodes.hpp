@@ -115,7 +115,7 @@ struct LayoutSettings {
     return layout;
 }
 
-/// @brief Why the CUC octet counts of `s` cannot lay out a code, or nothing when they can.
+/// Why the CUC octet counts of `s` cannot lay out a code, or nothing when they can.
 template<typename TSettings>
 [[nodiscard]] std::optional<gr::Refused> cucOctetsRefusal(const TSettings& s) {
     if (s.coarse_octets.value == detail::kUnset) {
@@ -133,7 +133,7 @@ template<typename TSettings>
     return std::nullopt;
 }
 
-/// @brief Why the CDS octet counts of `s` cannot lay out a code, or nothing when they can.
+/// Why the CDS octet counts of `s` cannot lay out a code, or nothing when they can.
 template<typename TSettings>
 [[nodiscard]] std::optional<gr::Refused> cdsOctetsRefusal(const TSettings& s) {
     if (s.day_octets.value == detail::kUnset) {
@@ -151,7 +151,7 @@ template<typename TSettings>
     return std::nullopt;
 }
 
-/// @brief Why the CCS octet count of `s` cannot lay out a code, or nothing when it can.
+/// Why the CCS octet count of `s` cannot lay out a code, or nothing when it can.
 template<typename TSettings>
 [[nodiscard]] std::optional<gr::Refused> ccsOctetsRefusal(const TSettings& s) {
     if (s.subsecond_octets.value == detail::kUnset) {
@@ -163,7 +163,7 @@ template<typename TSettings>
     return std::nullopt;
 }
 
-/// @brief The layout settings of a block's accepted settings for the code `kind`.
+/// The layout settings of a block's accepted settings for the code `kind`.
 template<typename TSettings>
 [[nodiscard]] LayoutSettings layoutSettingsOf(const TSettings& s, gr::ccsds::TimeCodeKind kind) {
     LayoutSettings layout{};
@@ -629,7 +629,7 @@ struct TimeCodeEncode : Block<TimeCodeEncode> {
         } else if (s.subsecond_octets.value != detail::kUnset) {
             return gr::Refused(s.subsecond_octets, std::format("set for code '{}', where only CCS takes it: {}", s.code.value, s.subsecond_octets.value));
         } else if (s.day_of_year.value) {
-            // it names the 3.4.1.2 variation of the calendar code
+            // day_of_year names the 3.4.1.2 variation of the calendar code
             return gr::Refused(s.day_of_year, std::format("set for code '{}', where only CCS takes it: true", s.code.value));
         }
         return std::nullopt;

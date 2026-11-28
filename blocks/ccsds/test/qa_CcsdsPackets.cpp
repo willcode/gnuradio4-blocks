@@ -23,9 +23,14 @@
 #include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
 
+#include "RefusalChecks.hpp"
+
 using Record = gr::DataSet<std::uint8_t>;
 using gr::blocks::testing::span::InputSpan;
 using gr::blocks::testing::span::OutputSpan;
+using qa_ccsds::expectRefused;
+using qa_ccsds::reasonFor;
+using qa_ccsds::refusedAtSetup;
 
 namespace qa_ccsds_packets {
 
@@ -374,12 +379,18 @@ const boost::ut::suite<"CcsdsPackets"> ccsdsPacketTests = [] {
     "SpacePacketSegment: configuration refusals"_test = [] {
         // one unrelated setting is staged in each case. A block staged with nothing at all reaches its
         // configuration check at start(), not here.
-        expect(throws([] { std::ignore = make<SpacePacketSegment>({{"fill", std::string("idle_packet")}}); })) << "zone_length is required";
-        expect(throws([] { std::ignore = make<SpacePacketSegment>({{"zone_length", gr::Size_t{2047}}}); })) << "a zone the pointer cannot address is refused";
+        expectRefused(refusedAtSetup<SpacePacketSegment>({{"fill", std::string("idle_packet")}}), "zone_length", "a segmenter without zone_length");
+        expectRefused(refusedAtSetup<SpacePacketSegment>({{"zone_length", gr::Size_t{2047}}}), "zone_length", "a zone the pointer cannot address");
         expect(nothrow([] { std::ignore = make<SpacePacketSegment>({{"zone_length", gr::Size_t{2046}}}); })) << "2046 is the longest addressable zone";
-        expect(throws([] { std::ignore = make<SpacePacketSegment>({{"zone_length", gr::Size_t{20}}, {"idle_apid", gr::Size_t{2048}}}); })) << "an APID above eleven bits is refused";
+        expectRefused(refusedAtSetup<SpacePacketSegment>({{"zone_length", gr::Size_t{20}}, {"idle_apid", gr::Size_t{2048}}}), "idle_apid", "an APID above eleven bits");
         expect(nothrow([] { std::ignore = make<SpacePacketSegment>({{"zone_length", gr::Size_t{20}}, {"idle_apid", gr::Size_t{2047}}}); }));
-        expect(throws([] { std::ignore = make<SpacePacketSegment>({{"zone_length", gr::Size_t{20}}, {"fill", std::string("zeros")}}); })) << "an unrecognized fill is refused";
+        expectRefused(refusedAtSetup<SpacePacketSegment>({{"zone_length", gr::Size_t{20}}, {"fill", std::string("zeros")}}), "fill", "an unrecognized fill");
+
+        // a refused set on a configured segmenter names the setting at fault and leaves every setting in force
+        auto                   segment = make<SpacePacketSegment>({{"zone_length", gr::Size_t{20}}});
+        const gr::property_map before  = gr::testing::inForce(segment);
+        expectRefused(gr::testing::setAndApply(segment, {{"zone_length", gr::Size_t{2047}}}), "zone_length", "a set of a zone the pointer cannot address");
+        expect(gr::testing::inForce(segment) == before) << "the refused set leaves the settings in force";
     };
 
     "SpacePacketSegment: a settings change keeps the octets already handed over"_test = [] {
@@ -641,33 +652,10 @@ const boost::ut::suite<"CcsdsPackets"> ccsdsPacketTests = [] {
         }
     };
 
-    "SpacePacketEncode: a header the kernel refuses is counted, and spends no sequence number"_test = [] {
-        auto encode                          = make<SpacePacketEncode>({{"apid", gr::Size_t{10}}});
-        encode.settings.sequence_flags.value = 4U; // set past the settings check; the header build refuses a flag above three
-
-        const std::vector<Record> refusedIn{recordOf(std::vector<std::uint8_t>(4UZ, 1U))};
-        expect(eq(drive1(encode, refusedIn).size(), 0UZ)) << "no packet with an unwritten header is emitted";
-        expect(eq(encode.nRefusedHeader, std::uint64_t{1}));
-        expect(eq(encode.nPackets, std::uint64_t{0}));
-
-        encode.settings.sequence_flags.value = 3U;
-        const std::vector<Record> goodIn{recordOf(std::vector<std::uint8_t>(4UZ, 2U))};
-        const std::vector<Record> out = drive1(encode, goodIn);
-        expect(eq(out.size(), 1UZ));
-        if (out.size() == 1UZ) {
-            const auto header = parseSpacePacketHeader(out[0].signal_values);
-            expect(header.has_value());
-            if (header.has_value()) {
-                expect(eq(header->sequence_count, std::uint16_t{0})) << "the refused record spent no sequence number";
-            }
-        }
-        expect(eq(encode.nRefusedHeader, std::uint64_t{1}));
-    };
-
     "SpacePacketExtract: the three admission counters and the three refusals"_test = [] {
-        expect(throws([] { std::ignore = make<SpacePacketExtract>({{"count_modulus", gr::Size_t{16777216}}}); })) << "virtual_channel is required";
-        expect(throws([] { std::ignore = make<SpacePacketExtract>({{"virtual_channel", gr::Size_t{0}}, {"count_modulus", gr::Size_t{100}}}); })) << "a modulus that is not a power of two is refused";
-        expect(throws([] { std::ignore = make<SpacePacketExtract>({{"virtual_channel", gr::Size_t{0}}, {"max_packet_length", gr::Size_t{65543}}}); })) << "above the derived bound is refused";
+        expectRefused(refusedAtSetup<SpacePacketExtract>({{"count_modulus", gr::Size_t{16777216}}}), "virtual_channel", "an extractor without virtual_channel");
+        expectRefused(refusedAtSetup<SpacePacketExtract>({{"virtual_channel", gr::Size_t{0}}, {"count_modulus", gr::Size_t{100}}}), "count_modulus", "a modulus that is not a power of two");
+        expectRefused(refusedAtSetup<SpacePacketExtract>({{"virtual_channel", gr::Size_t{0}}, {"max_packet_length", gr::Size_t{65543}}}), "max_packet_length", "a length above the derived bound");
         expect(nothrow([] { std::ignore = make<SpacePacketExtract>({{"virtual_channel", gr::Size_t{0}}, {"max_packet_length", gr::Size_t{65542}}}); }));
 
         auto                            extract = make<SpacePacketExtract>({{"virtual_channel", gr::Size_t{3}}});

@@ -26,10 +26,9 @@
  *
  * Each decoder takes one frame per `DataSet<std::uint8_t>` record and publishes its data field. It writes the
  * primary header to metadata. The TM secondary header and the operational control field of either standard go to
- * metadata or to their own optional ports. Every setting is immutable configuration. The block refuses a
- * configuration it cannot run. A block that was never configured is inert: it publishes and consumes nothing and
- * returns `work::Status::ERROR`. Each refused record is dropped and counted in a
- * named counter. The counters are reported once at `stop()`.
+ * metadata or to their own optional ports. A setting changed while the graph runs takes effect at the next work
+ * call. A TM or AOS decoder then counts lost frames afresh from the next frame of each virtual channel. Each refused
+ * record is dropped and counted in a named counter. The counters are reported once at `stop()`.
  *
  * Each decoder drops a frame whose spacecraft identifier differs from `spacecraft_id` and counts it in
  * `nFilteredScid`. An unset `spacecraft_id` accepts any. With `require_crc_ok` set, a decoder drops a record whose

@@ -14,7 +14,10 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/ccsds/SpacePackets.hpp>
 #include <gnuradio-4.0/ccsds/TimeCodes.hpp>
+#include <gnuradio-4.0/testing/InitChecks.hpp>
 #include <gnuradio-4.0/testing/TestSpans.hpp>
+
+#include "RefusalChecks.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -23,6 +26,9 @@
 using Record = gr::DataSet<std::uint8_t>;
 using gr::blocks::testing::span::InputSpan;
 using gr::blocks::testing::span::OutputSpan;
+using qa_ccsds::expectRefused;
+using qa_ccsds::reasonFor;
+using qa_ccsds::refusedAtSetup;
 
 namespace qa_ccsds_time_code_blocks {
 
@@ -251,22 +257,22 @@ const boost::ut::suite<"CcsdsTimeCodeBlocks"> ccsdsTimeCodeBlocksTests = [] {
     };
 
     "settings refused rather than ignored"_test = [] {
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("cds")}, {"tai_utc_offset_s", std::int32_t{1}}}); }));
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("ascii_a")}, {"p_field", std::string("implicit")}}); }));
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("cds")}, {"tai_utc_offset_s", std::int32_t{1}}}), "tai_utc_offset_s", "a TAI offset for CDS");
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("ascii_a")}, {"p_field", std::string("implicit")}}), "p_field", "an implicit P-field for ASCII");
         // A P-field name staged for an ASCII code is refused even when it names the harmless default.
         // 3.5.2 gives ASCII no P-field. The setting distinguishes "never staged" from "staged as
         // 'explicit'", and the two cases are not both silently accepted.
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("ascii_a")}, {"p_field", std::string("explicit")}}); }));
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("ascii_a")}, {"p_field", std::string("explicit")}}), "p_field", "an explicit P-field for ASCII");
         expect(nothrow([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("ascii_a")}}); })) << "an ASCII code that never names p_field decodes under the unstaged default";
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("tai1958")}}); })) << "code is required and must be one of the five names";
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("cds")}, {"p_field", std::string("implicit")}, {"fine_octets", gr::Size_t{2}}}); }));
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("cuc")}, {"p_field", std::string("implicit")}, {"coarse_octets", gr::Size_t{8}}, {"fine_octets", gr::Size_t{0}}}); }));
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("ccs")}, {"p_field", std::string("implicit")}, {"subsecond_octets", gr::Size_t{7}}}); }));
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("cds")}, {"epoch", std::string("custom")}}); })) << "epoch_ns is required when epoch == custom";
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("tai1958")}}), "code", "a code outside the five names");
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("cds")}, {"p_field", std::string("implicit")}, {"fine_octets", gr::Size_t{2}}}), "fine_octets", "a CUC octet count for CDS");
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("cuc")}, {"p_field", std::string("implicit")}, {"coarse_octets", gr::Size_t{8}}, {"fine_octets", gr::Size_t{0}}}), "coarse_octets", "eight coarse octets");
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("ccs")}, {"p_field", std::string("implicit")}, {"subsecond_octets", gr::Size_t{7}}}), "subsecond_octets", "seven subsecond octets");
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("cds")}, {"epoch", std::string("custom")}}), "epoch_ns", "a custom epoch without its instant");
 
         // epoch_ns given where the epoch is the recommended one is a contradiction and says so.
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("cuc")}, {"epoch_ns", std::int64_t{-631'152'000'000'000'000}}}); }));
-        expect(throws([] { std::ignore = make<TimeCodeEncode>({{"code", std::string("cds")}, {"day_octets", gr::Size_t{2}}, {"submillisecond_octets", gr::Size_t{0}}, {"epoch_ns", std::int64_t{1}}}); }));
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("cuc")}, {"epoch_ns", std::int64_t{-631'152'000'000'000'000}}}), "epoch_ns", "an instant under the recommended epoch");
+        expectRefused(refusedAtSetup<TimeCodeEncode>({{"code", std::string("cds")}, {"day_octets", gr::Size_t{2}}, {"submillisecond_octets", gr::Size_t{0}}, {"epoch_ns", std::int64_t{1}}}), "epoch_ns", "an encoder's instant under the recommended epoch");
 
         // Zero is a legal custom epoch, the Unix epoch itself. "Unset" is therefore a value outside the
         // axis. A block that read zero as absence could not express this.
@@ -282,13 +288,13 @@ const boost::ut::suite<"CcsdsTimeCodeBlocks"> ccsdsTimeCodeBlocksTests = [] {
         }
 
         // A setting that names a fact the chosen code lacks is refused by name and not ignored.
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("cuc")}, {"day_of_year", true}}); })) << "day_of_year is the calendar code's variation";
-        expect(throws([] { std::ignore = make<TimeCodeEncode>({{"code", std::string("cuc")}, {"coarse_octets", gr::Size_t{4}}, {"fine_octets", gr::Size_t{0}}, {"day_of_year", true}}); }));
-        expect(throws([] { std::ignore = make<TimeCodeEncode>({{"code", std::string("cuc")}, {"coarse_octets", gr::Size_t{4}}, {"fine_octets", gr::Size_t{0}}, {"fraction_digits", gr::Size_t{3}}}); })) << "only the ASCII codes write a decimal fraction";
-        expect(throws([] { std::ignore = make<TimeCodeEncode>({{"code", std::string("cuc")}, {"coarse_octets", gr::Size_t{4}}, {"fine_octets", gr::Size_t{0}}, {"terminator", false}}); })) << "only the ASCII codes have the trailing Z";
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("ccs")}, {"epoch", std::string("custom")}, {"epoch_ns", std::int64_t{5}}}); })) << "a calendar code counts from no epoch";
-        expect(throws([] { std::ignore = make<TimeCodeDecode>({{"code", std::string("ascii_a")}, {"epoch_ns", std::int64_t{5}}}); }));
-        expect(throws([] { std::ignore = make<TimeCodeEncode>({{"code", std::string("ascii_b")}, {"epoch", std::string("custom")}, {"epoch_ns", std::int64_t{5}}}); }));
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("cuc")}, {"day_of_year", true}}), "day_of_year", "day_of_year, the calendar code's variation, for CUC");
+        expectRefused(refusedAtSetup<TimeCodeEncode>({{"code", std::string("cuc")}, {"coarse_octets", gr::Size_t{4}}, {"fine_octets", gr::Size_t{0}}, {"day_of_year", true}}), "day_of_year", "an encoder's day_of_year for CUC");
+        expectRefused(refusedAtSetup<TimeCodeEncode>({{"code", std::string("cuc")}, {"coarse_octets", gr::Size_t{4}}, {"fine_octets", gr::Size_t{0}}, {"fraction_digits", gr::Size_t{3}}}), "fraction_digits", "fraction digits for CUC");
+        expectRefused(refusedAtSetup<TimeCodeEncode>({{"code", std::string("cuc")}, {"coarse_octets", gr::Size_t{4}}, {"fine_octets", gr::Size_t{0}}, {"terminator", false}}), "terminator", "no terminator for CUC");
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("ccs")}, {"epoch", std::string("custom")}, {"epoch_ns", std::int64_t{5}}}), "epoch", "a custom epoch for CCS");
+        expectRefused(refusedAtSetup<TimeCodeDecode>({{"code", std::string("ascii_a")}, {"epoch_ns", std::int64_t{5}}}), "epoch_ns", "an instant for ASCII");
+        expectRefused(refusedAtSetup<TimeCodeEncode>({{"code", std::string("ascii_b")}, {"epoch", std::string("custom")}, {"epoch_ns", std::int64_t{5}}}), "epoch", "an encoder's custom epoch for ASCII");
 
         // A block that never reached a configuration is inert. It consumes nothing, publishes nothing
         // and reports that.
@@ -307,6 +313,14 @@ const boost::ut::suite<"CcsdsTimeCodeBlocks"> ccsdsTimeCodeBlocksTests = [] {
             expect(driveStatus(encoder, one, published) == gr::work::Status::ERROR);
             expect(eq(published, 0UZ));
             expect(eq(encoder.nEncoded, std::uint64_t{0}));
+        }
+
+        // A refused set on a configured block names the setting at fault and leaves every setting in force.
+        {
+            auto                   decoder = make<TimeCodeDecode>({{"code", std::string("cuc")}});
+            const gr::property_map before  = gr::testing::inForce(decoder);
+            expectRefused(gr::testing::setAndApply(decoder, {{"code", std::string("cds")}, {"tai_utc_offset_s", std::int32_t{1}}}), "tai_utc_offset_s", "a set of CDS with a TAI offset");
+            expect(gr::testing::inForce(decoder) == before) << "the refused set leaves the settings in force";
         }
     };
 
