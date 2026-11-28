@@ -11,6 +11,8 @@ add_ut_test(qa_FrequencyEstimator)
 gr_pin_test_optimization(qa_FrequencyEstimator -O2)
 target_link_libraries(qa_FrequencyEstimator PRIVATE gr-filter gr-testing)
 
+add_ut_test(qa_PulseShaper)
+target_link_libraries(qa_PulseShaper PRIVATE gr-filter gr-testing)
 add_ut_test(qa_RationalResampler)
 target_link_libraries(qa_RationalResampler PRIVATE gr-filter gr-testing)
 add_ut_test(qa_SvdDenoiser)
@@ -29,3 +31,11 @@ target_link_libraries(qa_Channelizer PRIVATE gr-filter gr-testing)
 # The sdr module registers qa_DcBlocker for its own block; this one tests filter/DcBlocker.hpp.
 add_ut_test(qa_FilterDcBlocker)
 target_link_libraries(qa_FilterDcBlocker PRIVATE gr-filter gr-testing)
+
+# behind a SampleDelay, PulseShaper forwards the tags past its last input at the end-of-stream index
+gr_add_graph_test(
+  graph_filter_pulse_shaper_end_tags
+  graphs/pulse-shaper-end-tags.yaml
+  PLUGIN_DIRS
+  $<TARGET_FILE_DIR:GrFilterBlocksShared>
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>)

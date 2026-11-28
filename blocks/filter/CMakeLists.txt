@@ -18,6 +18,7 @@ gr_add_block_library(
   include/gnuradio-4.0/filter/DesignedFilter.hpp
   include/gnuradio-4.0/filter/FirFilter.hpp
   include/gnuradio-4.0/filter/FrequencyEstimator.hpp
+  include/gnuradio-4.0/filter/PulseShaper.hpp
   include/gnuradio-4.0/filter/RationalResampler.hpp
   include/gnuradio-4.0/filter/SavitzkyGolayFilter.hpp
   include/gnuradio-4.0/filter/StagedDecimator.hpp
