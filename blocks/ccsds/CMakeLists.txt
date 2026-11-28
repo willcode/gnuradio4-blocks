@@ -15,6 +15,7 @@ gr_add_block_library(
   include/gnuradio-4.0/ccsds/RecordHelpers.hpp
   include/gnuradio-4.0/ccsds/Frames.hpp
   include/gnuradio-4.0/ccsds/SpacePackets.hpp
+  include/gnuradio-4.0/ccsds/FieldRouter.hpp
   include/gnuradio-4.0/ccsds/TimeCodes.hpp
   LINK_LIBRARIES
   gr-ccsds)

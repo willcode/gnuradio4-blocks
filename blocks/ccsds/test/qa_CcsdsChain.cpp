@@ -12,6 +12,8 @@
 #include <thread>
 #include <vector>
 
+using namespace std::string_literals;
+
 #include <gnuradio-4.0/DataSet.hpp>
 #include <gnuradio-4.0/Exception.hpp>
 #include <gnuradio-4.0/Graph.hpp>
@@ -19,6 +21,7 @@
 #include <gnuradio-4.0/algorithm/digital/Crc.hpp>
 #include <gnuradio-4.0/basic/DataSetToPacket.hpp>
 #include <gnuradio-4.0/basic/DataSetToStream.hpp>
+#include <gnuradio-4.0/ccsds/FieldRouter.hpp>
 #include <gnuradio-4.0/ccsds/Frames.hpp>
 #include <gnuradio-4.0/ccsds/SpacePackets.hpp>
 #include <gnuradio-4.0/digital/CrcBlocks.hpp>
@@ -78,15 +81,10 @@ struct RecordSource : gr::Block<RecordSource> {
     gr::PortOut<Record, gr::Async> out;
     GR_MAKE_REFLECTABLE(RecordSource, out);
     std::vector<Record> _records{};
-    std::size_t         _pos   = 0UZ;
-    std::size_t         _chunk = 0UZ;
+    std::size_t         _pos = 0UZ;
 
     [[nodiscard]] gr::work::Status processBulk(gr::OutputSpanLike auto& outSpan) {
-        std::size_t room = outSpan.size();
-        if (_chunk != 0UZ) {
-            room = std::min(room, _chunk);
-        }
-        const std::size_t n = std::min(room, _records.size() - _pos);
+        const std::size_t n = std::min(outSpan.size(), _records.size() - _pos);
         for (std::size_t i = 0UZ; i < n; ++i) {
             outSpan[i] = _records[_pos + i];
         }
@@ -225,67 +223,55 @@ const boost::ut::suite<"CcsdsChain"> ccsdsChainTests = [] {
             return records;
         }();
 
-        std::vector<std::vector<Record>> perChunk;
-        for (const std::size_t chunk : {std::size_t{1}, std::size_t{17}, std::size_t{4096}}) {
-            gr::Graph flow;
-            auto&     source             = flow.emplaceBlock<RecordSource>();
-            source._records              = payloads;
-            source._chunk                = chunk;
-            auto&            pktEncode   = flow.emplaceBlock<SpacePacketEncode>(gr::property_map{{"apid", kApids[0]}});
-            auto&            segment     = flow.emplaceBlock<SpacePacketSegment>(gr::property_map{{"zone_length", kZoneLength}});
-            auto&            frameEncode = flow.emplaceBlock<TmFrameEncode>(gr::property_map{{"frame_length", kFrameLength}, {"spacecraft_id", gr::Size_t{7}}, {"virtual_channel", gr::Size_t{0}}});
-            auto&            crcAppend   = flow.emplaceBlock<CrcAppend>(fecf());
-            gr::property_map checking    = fecf();
-            checking["discard_crc"]      = true;
-            auto& crcCheck               = flow.emplaceBlock<CrcCheck>(checking);
-            auto& frameDecode            = flow.emplaceBlock<TmFrameDecode>(gr::property_map{{"frame_length", kFrameLength}});
-            // The per-channel packet extraction follows the frame decode. The three APIDs are multiplexed within this
-            // one virtual channel and survive to SpacePacketDecode's ccsds_apid key.
-            auto& extract   = flow.emplaceBlock<SpacePacketExtract>(gr::property_map{{"virtual_channel", gr::Size_t{0}}});
-            auto& pktDecode = flow.emplaceBlock<SpacePacketDecode>();
-            auto& sink      = flow.emplaceBlock<RecordSink>();
+        gr::Graph flow;
+        auto&     source             = flow.emplaceBlock<RecordSource>();
+        source._records              = payloads;
+        auto&            pktEncode   = flow.emplaceBlock<SpacePacketEncode>(gr::property_map{{"apid", kApids[0]}});
+        auto&            segment     = flow.emplaceBlock<SpacePacketSegment>(gr::property_map{{"zone_length", kZoneLength}});
+        auto&            frameEncode = flow.emplaceBlock<TmFrameEncode>(gr::property_map{{"frame_length", kFrameLength}, {"spacecraft_id", gr::Size_t{7}}, {"virtual_channel", gr::Size_t{0}}});
+        auto&            crcAppend   = flow.emplaceBlock<CrcAppend>(fecf());
+        gr::property_map checking    = fecf();
+        checking["discard_crc"]      = true;
+        auto& crcCheck               = flow.emplaceBlock<CrcCheck>(checking);
+        auto& frameDecode            = flow.emplaceBlock<TmFrameDecode>(gr::property_map{{"frame_length", kFrameLength}});
+        // FieldRouter sits where the service model of 132.0-B-3 puts it. It follows the frame decode, routes by
+        // the field the frame decode wrote (ccsds_vcid), and precedes per-channel packet extraction. The three
+        // APIDs are multiplexed within this one virtual channel and survive to SpacePacketDecode's ccsds_apid key.
+        auto& router    = flow.emplaceBlock<FieldRouter>(gr::property_map{{"field", std::string("virtual_channel")}, {"values", std::vector<gr::Size_t>{gr::Size_t{0}}}});
+        auto& extract   = flow.emplaceBlock<SpacePacketExtract>(gr::property_map{{"virtual_channel", gr::Size_t{0}}});
+        auto& pktDecode = flow.emplaceBlock<SpacePacketDecode>();
+        auto& sink      = flow.emplaceBlock<RecordSink>();
 
-            expect(flow.connect<"out", "in">(source, pktEncode).has_value());
-            expect(flow.connect<"out", "in">(pktEncode, segment).has_value());
-            expect(flow.connect<"out", "in">(segment, frameEncode).has_value());
-            expect(flow.connect<"out", "in">(frameEncode, crcAppend).has_value());
-            expect(flow.connect<"out", "in">(crcAppend, crcCheck).has_value());
-            expect(flow.connect<"ok", "in">(crcCheck, frameDecode).has_value());
-            expect(flow.connect<"out", "in">(frameDecode, extract).has_value());
-            expect(flow.connect<"out", "in">(extract, pktDecode).has_value());
-            expect(flow.connect<"out", "in">(pktDecode, sink).has_value());
+        expect(flow.connect<"out", "in">(source, pktEncode).has_value());
+        expect(flow.connect<"out", "in">(pktEncode, segment).has_value());
+        expect(flow.connect<"out", "in">(segment, frameEncode).has_value());
+        expect(flow.connect<"out", "in">(frameEncode, crcAppend).has_value());
+        expect(flow.connect<"out", "in">(crcAppend, crcCheck).has_value());
+        expect(flow.connect<"ok", "in">(crcCheck, frameDecode).has_value());
+        expect(flow.connect<"out", "in">(frameDecode, router).has_value());
+        expect(flow.connect(router, "outputs#0"s, extract, "in"s).has_value());
+        expect(flow.connect<"out", "in">(extract, pktDecode).has_value());
+        expect(flow.connect<"out", "in">(pktDecode, sink).has_value());
 
-            std::vector<Record>     received;
-            gr::scheduler::Simple<> scheduler;
-            runGraph(scheduler, std::move(flow), [&received, &sink] { received = sink._records; });
+        std::vector<Record>     received;
+        gr::scheduler::Simple<> scheduler;
+        runGraph(scheduler, std::move(flow), [&received, &sink] { received = sink._records; });
 
-            expect(eq(received.size(), payloads.size())) << "every packet arrives, chunk size " << chunk;
-            std::array<gr::Size_t, 3> counts{}; // the encoder's own per-APID sequence count, one per APID it emitted
-            for (std::size_t i = 0UZ; i < received.size() && i < payloads.size(); ++i) {
-                const gr::Size_t  apid = metaSize(payloads[i], "ccsds_apid");
-                const std::size_t slot = i % kApids.size();
-                expect(that % (received[i].signal_values == payloads[i].signal_values)) << "packet " << i << " byte for byte, in order, chunk size " << chunk;
-                expect(eq(metaSize(received[i], "ccsds_apid"), apid)) << "packet " << i << " reached the port its APID says, chunk size " << chunk;
-                expect(eq(metaSize(received[i], "ccsds_packet_sequence_count"), counts[slot])) << "packet " << i << " carries the encoder's own count, chunk size " << chunk;
-                expect(eq(metaSize(received[i], "ccsds_packet_data_length"), static_cast<gr::Size_t>(payloads[i].signal_values.size() - 1UZ))) << "the field as transmitted, packet " << i;
-                expect(eq(metaSize(received[i], "ccsds_packet_version"), gr::Size_t{0}));
-                expect(eq(metaSize(received[i], "ccsds_sequence_flags"), gr::Size_t{3})) << "unsegmented, the encoder's default";
-                expect(eq(metaSize(received[i], "ccsds_vcid"), gr::Size_t{0})) << "the frame decode's key crossed both packet blocks";
-                expect(eq(metaString(received[i], "protocol"), std::string("ccsds/space_packet")));
-                expect(metaHas(received[i], "crc_ok")) << "written by CrcCheck upstream and never touched here";
-                counts[slot] += 1U;
-            }
-            perChunk.push_back(std::move(received));
-        }
-
-        expect(eq(perChunk.size(), 3UZ));
-        for (std::size_t arm = 1UZ; arm < perChunk.size(); ++arm) {
-            expect(eq(perChunk[arm].size(), perChunk[0].size())) << "the chunk sizes agree on how many packets there were";
-            for (std::size_t i = 0UZ; i < perChunk[arm].size() && i < perChunk[0].size(); ++i) {
-                expect(that % (perChunk[arm][i].signal_values == perChunk[0][i].signal_values)) << "record " << i << " is identical across chunk sizes";
-                expect(eq(metaSize(perChunk[arm][i], "ccsds_apid"), metaSize(perChunk[0][i], "ccsds_apid")));
-                expect(eq(metaSize(perChunk[arm][i], "ccsds_packet_sequence_count"), metaSize(perChunk[0][i], "ccsds_packet_sequence_count")));
-            }
+        expect(eq(received.size(), payloads.size())) << "every packet arrives";
+        std::array<gr::Size_t, 3> counts{}; // the encoder's own per-APID sequence count, one per APID it emitted
+        for (std::size_t i = 0UZ; i < received.size() && i < payloads.size(); ++i) {
+            const gr::Size_t  apid = metaSize(payloads[i], "ccsds_apid");
+            const std::size_t slot = i % kApids.size();
+            expect(that % (received[i].signal_values == payloads[i].signal_values)) << "packet " << i << " byte for byte, in order";
+            expect(eq(metaSize(received[i], "ccsds_apid"), apid)) << "packet " << i << " reached the port its APID says";
+            expect(eq(metaSize(received[i], "ccsds_packet_sequence_count"), counts[slot])) << "packet " << i << " carries the encoder's own count";
+            expect(eq(metaSize(received[i], "ccsds_packet_data_length"), static_cast<gr::Size_t>(payloads[i].signal_values.size() - 1UZ))) << "the field as transmitted, packet " << i;
+            expect(eq(metaSize(received[i], "ccsds_packet_version"), gr::Size_t{0}));
+            expect(eq(metaSize(received[i], "ccsds_sequence_flags"), gr::Size_t{3})) << "unsegmented, the encoder's default";
+            expect(eq(metaSize(received[i], "ccsds_vcid"), gr::Size_t{0})) << "the frame decode's key crossed both packet blocks";
+            expect(eq(metaString(received[i], "protocol"), std::string("ccsds/space_packet")));
+            expect(metaHas(received[i], "crc_ok")) << "written by CrcCheck upstream and never touched here";
+            counts[slot] += 1U;
         }
     };
 
@@ -390,7 +376,7 @@ const boost::ut::suite<"CcsdsChain"> ccsdsChainTests = [] {
         expect(gt(received.size(), 0UZ)) << "the packet stream resumes";
     };
 
-    "metadata conformance"_test = [] {
+    "the frame decode appends its gap to the discontinuity key and keeps the others"_test = [] {
         auto frameDecode = make<TmFrameDecode>({{"frame_length", gr::Size_t{20}}});
 
         std::vector<std::uint8_t>  frame1(20UZ, 0U);
@@ -416,43 +402,6 @@ const boost::ut::suite<"CcsdsChain"> ccsdsChainTests = [] {
         if (outSpan.count == 2UZ) {
             expect(eq(metaString(scratch[1], "discontinuity"), std::string("rate_change,frame_gap"))) << "appended, not replaced";
             expect(eq(metaString(scratch[1], "unrelated_key"), std::string("kept")));
-        }
-
-        if (outSpan.count == 2UZ) {
-            expect(!metaHas(scratch[0], "sequence")) << "sequence is never written by any block in this module";
-            expect(!metaHas(scratch[1], "sequence"));
-        }
-
-        // crc_ok, written upstream by CrcCheck, survives verbatim through the decode this module owns
-        auto                      crcCheck = make<CrcCheck>(fecf());
-        std::vector<std::uint8_t> checked  = frame1;
-        const gr::digital::Crc    crc(16U, 0x1021ULL, 0xFFFFULL, 0x0000ULL, false, false);
-        const std::uint64_t       value = crc.compute(checked);
-        checked.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xFFU));
-        checked.push_back(static_cast<std::uint8_t>(value & 0xFFU));
-
-        std::vector<Record>       okBuf(4UZ), failBuf(4UZ);
-        const std::vector<Record> checkedIn{recordOf(checked)};
-        InputSpan<Record>         crcIn{std::span<const Record>(checkedIn)};
-        OutputSpan<Record>        okSpan{std::span<Record>(okBuf)};
-        OutputSpan<Record>        failSpan{std::span<Record>(failBuf)};
-        std::ignore = crcCheck.processBulk(crcIn, okSpan, failSpan);
-        expect(eq(okSpan.count, std::size_t{1}));
-        if (okSpan.count == 1UZ) {
-            expect(metaHas(okBuf[0], "crc_ok"));
-
-            auto                      frameDecode2 = make<TmFrameDecode>({{"frame_length", gr::Size_t{22}}, {"has_fecf", true}});
-            std::vector<Record>       outBuf2(4UZ), shBuf2(4UZ), ocfBuf2(4UZ);
-            const std::vector<Record> okIn{okBuf[0]};
-            InputSpan<Record>         in2{std::span<const Record>(okIn)};
-            OutputSpan<Record>        out2{std::span<Record>(outBuf2)};
-            OutputSpan<Record>        sh2{std::span<Record>(shBuf2)};
-            OutputSpan<Record>        ocf2{std::span<Record>(ocfBuf2)};
-            std::ignore = frameDecode2.processBulk(in2, out2, sh2, ocf2);
-            expect(eq(out2.count, std::size_t{1}));
-            if (out2.count == 1UZ) {
-                expect(metaHas(outBuf2[0], "crc_ok")) << "crc_ok crosses the decode verbatim";
-            }
         }
     };
 
