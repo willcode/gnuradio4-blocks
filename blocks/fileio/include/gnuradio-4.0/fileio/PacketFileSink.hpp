@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <iterator>
@@ -97,8 +98,9 @@ the default. It leaves the existing file untouched and counts the refusal. `over
 `unique` appends `-1`, `-2`, … at the first free index, after the whole name. A `suffix` that spells an extension
 lands as `name.bin-1`. The 64-character cap applies to the checked name, not the uniqued one.
 
-`directory` is checked once, at `start()`, and a missing directory refuses the start. The write re-creates a
-directory removed while the graph runs. Every refusal is counted and reported in a line at `stop()`. A filesystem
+`directory` is a plain path or a `file:` address, and another address is refused. A missing directory refuses the
+start. A change to `directory` applies at the next start. The write re-creates a directory removed while the graph
+runs. Every refusal is counted and reported in a line at `stop()`. A filesystem
 that refuses the write is handled the same way. That packet's file is lost, counted in `n_write_failures` and named
 on stderr. The graph keeps running and writes the packets still arriving.
 )"">;
@@ -129,18 +131,41 @@ on stderr. The graph keeps running and writes the packets still arriving.
 
     GR_MAKE_REFLECTABLE(PacketFileSink, in, settings, status);
 
+    std::filesystem::path _directory{}; ///< the local path `directory` names, set at start()
+
+    /// @brief The local directory `directory` names, or the error that says why it names none.
+    [[nodiscard]] static std::expected<std::filesystem::path, gr::Error> localDirectory(std::string_view directory) {
+        const std::expected<std::string, gr::Error> local = gr::algorithm::fileio::localFileName("directory", directory);
+        if (!local.has_value()) {
+            return std::unexpected(local.error());
+        }
+        // a directory such as "data:" is a plain path, but a file in it, "data:/name", reads as an address
+        if (!gr::algorithm::fileio::localFileName("directory", (std::filesystem::path(local.value()) / "name").string()).has_value()) {
+            return std::unexpected(gr::Error(std::format("directory not a plain path or a file: address: '{}'", directory)));
+        }
+        return std::filesystem::path(local.value());
+    }
+
     std::optional<gr::Refused> checkSettings(const Settings& s) const {
         if (s.directory.value.empty()) {
             return gr::Refused(s.directory, "required");
+        }
+        if (const std::expected<std::filesystem::path, gr::Error> local = localDirectory(s.directory.value); !local.has_value()) {
+            return gr::Refused(s.directory, local.error().message);
         }
         return {};
     }
 
     void start() {
+        const std::expected<std::filesystem::path, gr::Error> local = localDirectory(settings.directory.value);
+        if (!local.has_value()) {
+            throw gr::exception(local.error().message, local.error().sourceLocation);
+        }
         std::error_code ec;
-        if (!std::filesystem::exists(settings.directory.value, ec) || !std::filesystem::is_directory(settings.directory.value, ec)) {
+        if (!std::filesystem::exists(local.value(), ec) || !std::filesystem::is_directory(local.value(), ec)) {
             throw gr::exception(std::format("directory '{}' does not exist", settings.directory.value));
         }
+        _directory = local.value();
     }
 
     void stop() {
@@ -195,7 +220,7 @@ private:
 
     /// @brief The first free path under `on_exists`, or nothing where `refuse` finds the name already taken.
     [[nodiscard]] std::optional<std::filesystem::path> resolvePath(const std::string& fileName) {
-        const std::filesystem::path base = std::filesystem::path(settings.directory.value) / fileName;
+        const std::filesystem::path base = _directory / fileName;
         if (settings.on_exists == OnExists::overwrite) {
             return base;
         }
@@ -208,7 +233,7 @@ private:
         }
         // unique: append -1, -2, ... at the first free index
         for (std::uint64_t index = 1ULL;; ++index) {
-            const std::filesystem::path candidate = std::filesystem::path(settings.directory.value) / std::format("{}-{}", fileName, index);
+            const std::filesystem::path candidate = _directory / std::format("{}-{}", fileName, index);
             if (!std::filesystem::exists(candidate, ec)) {
                 return candidate;
             }

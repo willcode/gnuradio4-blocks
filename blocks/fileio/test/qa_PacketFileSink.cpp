@@ -1,5 +1,6 @@
 #include <boost/ut.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,8 @@
 
 #include <gnuradio-4.0/basic/ChunkReassembler.hpp>
 #include <gnuradio-4.0/fileio/PacketFileSink.hpp>
+
+#include "ScopedWorkingDirectory.hpp"
 
 // PacketFileSink checks its directory at start(). These scenes therefore run through a real gr::test::RuntimeTest
 // graph, as blocks/fileio/test/qa_BasicFileIo.cpp does for BasicFileSink. A bare span harness never invokes the
@@ -313,6 +316,26 @@ const boost::ut::suite<"PacketFileSink"> packetFileSinkTests = [] {
             PacketFileSink sink = makeSink({{"directory", dir.path.string()}});
             sink.start();
         }));
+    };
+
+    "the directory is a plain path or a file: address, and every other address is refused under directory"_test = [] {
+        const gr::blocks::fileio::test::ScopedWorkingDirectory workingDirectory;
+        // a local directory spelled like the address: without the check the sink would start and post every packet
+        std::filesystem::create_directories(workingDirectory.directory / "http:" / "127.0.0.1:8080" / "out");
+        std::filesystem::create_directories(workingDirectory.directory / "data:");
+        for (const std::string address : {"http://127.0.0.1:8080/out", "https://host/out", "ftp://host/out", "download:/out", "data:"}) {
+            PacketFileSink sink({{"directory", address}});
+            const auto     setup = sink.check({});
+            expect(!setup.has_value() && std::ranges::any_of(setup.error(), [](const gr::settings::Rejection& rejection) { return rejection.key == "directory"; })) << address << "is refused under directory";
+        }
+
+        TempDir dir;
+        for (const std::string& address : {std::format("file:{}", dir.path.string()), std::format("file://{}", dir.path.string())}) {
+            const std::string id   = address.starts_with("file://") ? "triple" : "single";
+            SinkResult        sink = runSink(address, {makePacket(id, {1U, 2U, 3U})});
+            expect(eq(sink.nFilesWritten, 1ULL)) << address;
+            expect(std::ranges::equal(readFile(dir.path / id), std::vector<std::uint8_t>{1U, 2U, 3U})) << address;
+        }
     };
 
     "a write the filesystem refuses costs that one file and not the graph"_test = [] {
