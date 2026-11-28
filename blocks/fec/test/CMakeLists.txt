@@ -738,3 +738,15 @@ gr_fec_graph_test(
   graphs/interleave-records.yaml
   PASS_REGULAR_EXPRESSION
   "Deinterleave 'refused_deinterleave_deinterleave': records: 1, items: 24, records refused: 1")
+
+# qa_CcsdsBer: the concatenated CCSDS code against the published curve, kernels only.
+add_ut_test(qa_CcsdsBer)
+target_link_libraries(qa_CcsdsBer PRIVATE gr-fec)
+
+if(GR4_FEC_HAVE_AFF3CT)
+  add_ut_test(qa_Aff3ctBlocks)
+  target_link_libraries(qa_Aff3ctBlocks PRIVATE gr-fec gr-testing)
+  # The loopback gate needs a channel to run through, and it is the channel module's own.
+  add_ut_test(qa_Aff3ctBer)
+  target_link_libraries(qa_Aff3ctBer PRIVATE gr-fec gr-channel)
+endif()
