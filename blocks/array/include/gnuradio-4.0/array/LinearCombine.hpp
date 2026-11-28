@@ -31,8 +31,8 @@ template<typename T>
     return text.empty() ? std::string("none") : text;
 }
 
-/// Why a tensor holds no rows x columns matrix, an M x N tensor or a flat list of M*N entries read row by row, or
-/// nothing when it holds one. The reason names the expected extents and the tensor's.
+/// The reason `tensor` holds no rows x columns matrix, or nothing when it holds one. The matrix is an M x N tensor or
+/// a flat list of M*N entries, row by row. The reason names the expected extents and the tensor's.
 template<typename T>
 [[nodiscard]] std::optional<std::string> matrixRefusal(const gr::Tensor<T>& tensor, std::size_t rows, std::size_t columns) {
     const bool square = tensor.rank() == 2UZ && tensor.extent(0) == rows && tensor.extent(1) == columns;

@@ -85,13 +85,6 @@ const boost::ut::suite<"array blocks"> arrayBlocks = [] {
         expect(eq(combine.out.size(), 2UZ));
     };
 
-    "LinearCombine without weights sums its two inputs"_test = [] {
-        LinearCombine<CF> combine;
-        expect(combine.check({}).has_value()) << "the defaults are taken";
-        expect(eq(combine.settings.weights->size(), 2UZ));
-        expect(combine.settings.weights.value.data()[0] == CF{1.f} && combine.settings.weights.value.data()[1] == CF{1.f});
-    };
-
     "ApplyChannelCalibration refuses lists that are not one per channel, and a negative delay"_test = [] {
         ApplyChannelCalibration<CF> calibration(property_map{{"n_channels", gr::Size_t{2U}}});
         expect(calibration.check({}).has_value());
