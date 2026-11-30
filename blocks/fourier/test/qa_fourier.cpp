@@ -7,7 +7,6 @@
 #include <gnuradio-4.0/algorithm/dataset/DataSetEstimators.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetHelper.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetMath.hpp>
-#include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 
 #include <gnuradio-4.0/algorithm/fourier/fft.hpp>
@@ -100,10 +99,6 @@ const boost::ut::suite<"Fourier Transforms"> fftTests = [] {
         // check for matching test frequency peak
         ValueType peak = gr::dataset::estimators::getLocationMaximumGaussInterpolated(dataSet).value(); // the whole spectrum, never empty
         expect(approx(peak, ValueType(testFrequency), ValueType(1) / ValueType(N_mag))) << "detected test frequency mismatch";
-
-        // plot magnitude spectrum
-        std::println("\nplot magnitude spectrum for case: {}->{}", gr::meta::type_name<InType>(), gr::meta::type_name<OutType>());
-        expect(gr::dataset::draw(dataSet, {.chart_width = 130UZ, .chart_height = 28UZ}, 0UZ).has_value());
     } | AllTypesToTest{};
 
     "FFT phase setting"_test = []<typename T>() {

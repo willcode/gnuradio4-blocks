@@ -7,7 +7,6 @@
 #include <utility>
 
 #include <gnuradio-4.0/algorithm/BurstTaper.hpp>
-#include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
 
 using namespace boost::ut;
@@ -661,91 +660,6 @@ const boost::ut::suite<"BurstTaper"> burstTaperTests = [] {
             consumeSamples(taper, 4);
             expect(taper.isOff());
         };
-    };
-};
-
-const boost::ut::suite<"BurstTaper visual"> burstTaperVisualTests = [] {
-    using namespace gr::graphs;
-
-    auto plotTaper = [](TaperType type, std::vector<double> params = {}, double yMin = -1.2, double yMax = 1.2) {
-        constexpr std::size_t nEdge  = 500UZ;
-        constexpr std::size_t nFlat  = 1000UZ;
-        constexpr std::size_t nPad   = 200UZ;
-        constexpr std::size_t nBurst = nEdge + nFlat + nEdge;
-        constexpr std::size_t nTotal = nPad + nBurst + nPad;
-
-        if (params.empty()) {
-            params.push_back(0.0);
-        }
-
-        std::vector<double> rectangular(nPad, 0.0);
-        rectangular.insert(rectangular.end(), nBurst, 1.0);
-        rectangular.resize(nTotal, 0.0);
-
-        std::vector<double> x(nTotal);
-        std::iota(x.begin(), x.end(), 0.0);
-
-        auto chart        = ImChart<120, 25>({{-1., static_cast<double>(nTotal)}, {yMin, yMax}});
-        chart.axis_name_x = "sample index";
-        chart.axis_name_y = "amplitude";
-        expect(chart.draw(x, rectangular, "rectangular").has_value());
-
-        bool first = true;
-        for (double p : params) {
-            auto taperedBurst = BurstTaper<double>::generateTaper(type, nEdge, nFlat, nEdge, p);
-
-            std::vector<double> tapered(nPad, 0.0);
-            tapered.insert(tapered.end(), taperedBurst.begin(), taperedBurst.end());
-            tapered.resize(nTotal, 0.0);
-
-            if (first) {
-                expect(chart.draw(x, tapered, (p == 0.0) ? std::format("{}", type) : std::format("{}(p={:g})", type, p)).has_value());
-                first = false;
-            } else {
-                expect(chart.draw(x, tapered, std::format("(p={:g})", p)).has_value());
-            }
-        }
-        expect(chart.draw().has_value());
-    };
-
-    "Linear taper"_test       = [&] { plotTaper(TaperType::linear); };
-    "RaisedCosine taper"_test = [&] { plotTaper(TaperType::raised_cosine, {0.0, 0.5, 2.0}); };
-    "Tukey taper"_test        = [&] { plotTaper(TaperType::tukey, {0.0, 1.0, 2.0}); };
-    "Gaussian taper"_test     = [&] { plotTaper(TaperType::gaussian, {0.0, 0.2, 0.8}); };
-    "Mushroom taper"_test     = [&] { plotTaper(TaperType::mushroom); };
-    "MushroomSine taper"_test = [&] { plotTaper(TaperType::mushroom_sine); };
-
-    "all tapers comparison"_test = [] {
-        constexpr std::size_t nEdge  = 500UZ;
-        constexpr std::size_t nFlat  = 1000UZ;
-        constexpr std::size_t nPad   = 200UZ;
-        constexpr std::size_t nBurst = nEdge + nFlat + nEdge;
-        constexpr std::size_t nTotal = nPad + nBurst + nPad;
-
-        std::vector<double> rectangular(nPad, 0.0);
-        rectangular.insert(rectangular.end(), nBurst, 1.0);
-        rectangular.resize(nTotal, 0.0);
-
-        std::vector<double> x(nTotal);
-        std::iota(x.begin(), x.end(), 0.0);
-
-        auto chart        = ImChart<120, 28>({{-1., static_cast<double>(nTotal)}, {-0.6, 1.4}});
-        chart.axis_name_x = "sample index";
-        chart.axis_name_y = "amplitude";
-        expect(chart.draw(x, rectangular, "rectangular").has_value());
-
-        constexpr std::array taperTypes = {TaperType::linear, TaperType::raised_cosine, TaperType::tukey, TaperType::gaussian, TaperType::mushroom};
-
-        for (auto type : taperTypes) {
-            auto burst = BurstTaper<double>::generateTaper(type, nEdge, nFlat, nEdge);
-
-            std::vector<double> tapered(nPad, 0.0);
-            tapered.insert(tapered.end(), burst.begin(), burst.end());
-            tapered.resize(nTotal, 0.0);
-
-            expect(chart.draw(x, tapered, std::format("{}", type)).has_value());
-        }
-        expect(chart.draw().has_value());
     };
 };
 

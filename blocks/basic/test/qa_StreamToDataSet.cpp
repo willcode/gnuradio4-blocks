@@ -7,7 +7,6 @@
 #include <gnuradio-4.0/basic/ClockSource.hpp>
 #include <gnuradio-4.0/basic/FunctionGenerator.hpp>
 #include <gnuradio-4.0/basic/StreamToDataSet.hpp>
-#include <gnuradio-4.0/testing/ImChartMonitor.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include <boost/ut.hpp>
@@ -66,7 +65,7 @@ const boost::ut::suite<"StreamToDataSet Block"> selectorTest = [] {
         expect(funcGen.setTagCouplings({{"segment", std::string(gr::tag::CONTEXT.key())}}).has_value());
 
         auto& sink   = graph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_ONE>>({{"name", "SampleGeneratorSink"}});
-        auto& uiSink = graph.emplaceBlock<gr::blocks::testing::ImChartMonitor<float>>({{"name", "ImChartSinkFull"}});
+        auto& uiSink = graph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"name", "UiSinkFull"}, {"log_samples", false}});
         expect(graph.connect<"out", "clk_in">(clockSrc, funcGen).has_value()) << "connect clockSrc->funcGen";
         expect(graph.connect<"out", "in">(funcGen, sink).has_value()) << "connect funcGen->sink";
         expect(graph.connect<"out", "in">(funcGen, uiSink).has_value()) << "connect funcGen->uiSink";
@@ -78,9 +77,9 @@ const boost::ut::suite<"StreamToDataSet Block"> selectorTest = [] {
         expect(graph.connect<"out", "in">(funcGen, streamFilter).has_value()) << "connect funcGen->streamFilter";
         expect(graph.connect<"out", "in">(funcGen, dataSetFilter).has_value()) << "connect funcGen->dataSetFilter";
 
-        auto& uiFilteredStreamSink = graph.emplaceBlock<gr::blocks::testing::ImChartMonitor<float>>({{"name", "ImChartFilteredStream"}});
+        auto& uiFilteredStreamSink = graph.emplaceBlock<TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"name", "UiFilteredStream"}, {"log_samples", false}});
         expect(graph.connect<"out", "in">(streamFilter, uiFilteredStreamSink).has_value()) << "connect funcGen->uiFilteredStreamSink";
-        auto& uiDataSetSink = graph.emplaceBlock<gr::blocks::testing::ImChartMonitor<DataSet<float>>>({{"name", "ImChartDataSet"}});
+        auto& uiDataSetSink = graph.emplaceBlock<TagSink<DataSet<float>, ProcessFunction::USE_PROCESS_BULK>>({{"name", "UiDataSet"}, {"log_samples", false}});
         expect(graph.connect<"out", "in">(dataSetFilter, uiDataSetSink).has_value()) << "connect funcGen->uiDataSetSink";
 
         // each block downstream of the generator takes its `sample_rate` from the stream's rate tag
@@ -91,20 +90,6 @@ const boost::ut::suite<"StreamToDataSet Block"> selectorTest = [] {
         expect(dataSetFilter.setTagCouplings(rateCoupling).has_value());
         expect(uiFilteredStreamSink.setTagCouplings(rateCoupling).has_value());
         expect(uiDataSetSink.setTagCouplings(rateCoupling).has_value());
-
-        std::thread uiLoop([&uiSink, &uiFilteredStreamSink, &uiDataSetSink]() {
-            bool drawUI = true;
-            while (drawUI) { // mocks UI update loop
-                using enum gr::work::Status;
-                drawUI = false;
-                drawUI |= uiSink.draw({{"reset_view", true}}) != DONE;
-                drawUI |= uiFilteredStreamSink.draw() != DONE;
-                drawUI |= uiDataSetSink.draw() != DONE;
-
-                std::this_thread::sleep_for(std::chrono::milliseconds(40));
-            }
-            std::this_thread::sleep_for(std::chrono::seconds(1)); // wait for another second before closing down
-        });
 
         gr::scheduler::Simple<> sched;
         if (auto ret = sched.exchange(std::move(graph)); !ret) {
@@ -120,8 +105,6 @@ const boost::ut::suite<"StreamToDataSet Block"> selectorTest = [] {
         expect(eq(dataSetFilter.settings.sample_rate, sample_rate));
         expect(eq(uiFilteredStreamSink.settings.sample_rate, sample_rate));
         expect(eq(uiDataSetSink.settings.sample_rate, sample_rate));
-
-        uiLoop.join();
     };
 
     tag("visual") / "default example"_test             = [&runUIExample] { runUIExample(5, "[CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=1, CMD_BP_START/FAIR.SELECTOR.C=1:S=1:P=4]", 0, 0); };

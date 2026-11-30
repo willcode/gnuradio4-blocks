@@ -1,7 +1,5 @@
 #include <boost/ut.hpp>
 #include <format>
-#include <gnuradio-4.0/algorithm/ImChart.hpp>
-#include <gnuradio-4.0/algorithm/dataset/DataSetUtils.hpp> // for draw(...)
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 #include <gnuradio-4.0/meta/formatter.hpp>
@@ -31,15 +29,13 @@ const boost::ut::suite<"DataSet<T> visual test functions"> _DataSetTestFcuntions
     using namespace gr::dataset;
     constexpr static std::size_t nSamples = 201UZ;
 
-    "triangular DataSet"_test = []<typename T = double> {
+    "a DataSet from generate::from is consistent"_test = []<typename T = double> {
         gr::DataSet<T> ds = generate::from<T>("generic DataSet", std::vector{0, 1, 1, 2, 3, 5, 8, 13}).value();
-        expect(gr::dataset::draw(ds).has_value());
+        expect(gr::dataset::checkConsistency(ds).has_value());
     };
 
     "triangular DataSet"_test = []<typename T = double> {
-        gr::DataSet<T> ds = generate::triangular<T>("triagonal", nSamples);
-        expect(gr::dataset::draw(ds).has_value());
-
+        gr::DataSet<T>                 ds      = generate::triangular<T>("triagonal", nSamples);
         std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds);
         expect(dsCheck.has_value()) << [&] { return std::format("unexpected: {}", dsCheck.error()); } << fatal;
 
@@ -58,7 +54,6 @@ const boost::ut::suite<"DataSet<T> visual test functions"> _DataSetTestFcuntions
         gr::DataSet<T>                 ds      = generate::ramp<T>("ramp", nSamples);
         std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds);
         expect(dsCheck.has_value()) << [&] { return std::format("unexpected: {}", dsCheck.error()); } << fatal;
-        expect(gr::dataset::draw(ds).has_value());
     };
 
     "gaussFunction DataSet"_test = []<typename T = double> {
@@ -69,7 +64,6 @@ const boost::ut::suite<"DataSet<T> visual test functions"> _DataSetTestFcuntions
         gr::DataSet<T>                 ds      = generate::gaussFunction<T>("gaussFunction", nSamples, mean, sigma, T(0), normalisation).value();
         std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds);
         expect(dsCheck.has_value()) << [&] { return std::format("unexpected: {}", dsCheck.error()); } << fatal;
-        expect(gr::dataset::draw(ds).has_value());
     };
 
     "ramp + gauss DataSet"_test = []<typename T = double> {
@@ -84,14 +78,12 @@ const boost::ut::suite<"DataSet<T> visual test functions"> _DataSetTestFcuntions
 
         std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds);
         expect(dsCheck.has_value()) << [&] { return std::format("unexpected: {}", dsCheck.error()); } << fatal;
-        expect(gr::dataset::draw(ds).has_value());
     };
 
     "randomStepFunction DataSet"_test = []<typename T = double> {
         gr::DataSet<T>                 ds      = generate::randomStepFunction<T>("randomStepFunction", nSamples).value();
         std::expected<void, gr::Error> dsCheck = gr::dataset::checkConsistency(ds);
         expect(dsCheck.has_value()) << [&] { return std::format("unexpected: {}", dsCheck.error()); } << fatal;
-        expect(gr::dataset::draw(ds).has_value());
     };
 };
 
@@ -534,17 +526,6 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
         };
     } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
 
-    "filter DataSet"_test = []<typename T = double> {
-        using value_t             = gr::meta::fundamental_base_value_type_t<T>;
-        auto ds_step              = generate::stepFunction<T>("step", 200, 25).value();
-        auto responseCoefficients = gr::filter::iir::designResonatorPhysical(value_t(1), value_t(0.1), value_t(0.5)).value();
-        auto filtered             = gr::dataset::filter::applyFilter(ds_step, responseCoefficients);
-        if constexpr (std::is_same_v<T, float>) {
-            expect(gr::dataset::draw(ds_step, DefaultChartConfig{}).has_value());
-            expect(gr::dataset::draw(filtered, DefaultChartConfig{.reset_view = gr::graphs::ResetChartView::RESET}).has_value());
-        }
-    } | std::tuple<float, double, gr::UncertainValue<float>, gr::UncertainValue<double>>{};
-
     "detectStepStart"_test = []<typename T = double> {
         using value_t = gr::meta::fundamental_base_value_type_t<T>;
         // Create a step signal with a clear step at index 3
@@ -597,10 +578,6 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
         auto ds_step  = gr::dataset::filter::applyFilter(generate::stepFunction<T>("step", 100, 20).value(), response);
         auto metrics  = estimators::analyzeStepPulseResponse(ds_step).value();
 
-        if constexpr (std::is_same_v<T, float>) {
-            expect(gr::dataset::draw(ds_step, DefaultChartConfig{}).has_value());
-        }
-
         "basic metrics"_test = [&] {
             expect(!metrics.isPulse);
             expect(approx(metrics.V1, T(0.0), T(1e-1))) << "V1 initial level";
@@ -631,10 +608,6 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
         auto response = gr::filter::iir::designResonatorPhysical(value_t(1), value_t(0.1), value_t(0.5)).value();
         auto ds_pulse = gr::dataset::filter::applyFilter(ds_pulse_proto, response);
         auto metrics  = estimators::analyzeStepPulseResponse(ds_pulse).value();
-
-        if constexpr (std::is_same_v<T, float>) {
-            expect(gr::dataset::draw(ds_pulse, DefaultChartConfig{}).has_value());
-        }
 
         "basic metrics"_test = [&] {
             expect(metrics.isPulse);
@@ -688,10 +661,6 @@ const boost::ut::suite<"DataSet<T> math "> _dataSetMath = [] {
         auto val      = gr::dataset::filter::applyFilter<ProcessMode::InPlace>(generate::stepFunction<T>("damped step", 100, 20).value(), response);
         auto ds_step  = gr::dataset::addNoise<ProcessMode::InPlace>(val, noiseLevel, 0UZ, 42U).value();
         auto metrics  = estimators::analyzeStepPulseResponse(ds_step).value();
-
-        if constexpr (std::is_same_v<T, float>) {
-            expect(gr::dataset::draw(ds_step, DefaultChartConfig{}).has_value());
-        }
 
         "basic metrics"_test = [&] {
             expect(!metrics.isPulse);

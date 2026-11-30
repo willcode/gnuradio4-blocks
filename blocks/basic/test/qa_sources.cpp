@@ -10,7 +10,6 @@
 #include <gnuradio-4.0/Scheduler.hpp>
 #include <gnuradio-4.0/Tag.hpp>
 
-#include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/basic/ClockSource.hpp>
 #include <gnuradio-4.0/basic/FunctionGenerator.hpp>
 #include <gnuradio-4.0/basic/SignalGenerator.hpp>
@@ -156,24 +155,6 @@ const boost::ut::suite TagTests = [] {
         }
     };
 
-    "SignalGenerator ImChart test"_test = [] {
-        const std::size_t        N = 512; // test points
-        std::vector<std::string> signals{"constant", "sin", "cos", "square", "saw", "triangle"};
-        for (const auto& sig : signals) {
-            SignalGenerator<double> signalGen({{"signal_type", sig}, {gr::tag::SAMPLE_RATE.name(), 8192.f}, {"tone_frequency", 32.}, {"amplitude", 2.}, {"offset", 0.}, {"phase", std::numbers::pi / 4.}});
-            expect(signalGen.check({}).has_value());
-
-            std::vector<double> xValues(N), yValues(N);
-            std::iota(xValues.begin(), xValues.end(), 0);
-            std::ranges::generate(yValues, [&signalGen]() { return signalGen.generateSample(); });
-
-            std::println("Chart {}\n\n", sig);
-            auto chart = gr::graphs::ImChart<128, 16>({{0., static_cast<double>(N)}, {-2.6, 2.6}});
-            expect(chart.draw(xValues, yValues, sig).has_value());
-            expect(chart.draw().has_value());
-        }
-    };
-
     "SignalGenerator + ClockSource test"_test = [] {
         constexpr gr::Size_t n_samples   = 200;
         constexpr float      sample_rate = 1000.f;
@@ -192,40 +173,6 @@ const boost::ut::suite TagTests = [] {
         expect(sched.runAndWait().has_value());
 
         expect(eq(n_samples, static_cast<std::uint32_t>(sink._nSamplesProduced))) << "Number of samples does not match";
-    };
-
-    "FunctionGenerator ImChart test"_test = [] {
-        using namespace function_generator;
-        const std::size_t       N          = 128; // test points
-        double                  startValue = 10.;
-        double                  finalValue = 20.;
-        std::vector<SignalType> signals{SignalType::constant, SignalType::linear_ramp, SignalType::parabolic_ramp, SignalType::cubic_spline, SignalType::impulse_response};
-
-        property_map segments;
-        for (const auto& sig : signals) {
-            segments.insert_or_assign(toString(sig), property_map{createPropertyMapEntry(signal_type, sig), //
-                                                         createPropertyMapEntry(start_value, startValue),   //
-                                                         createPropertyMapEntry(final_value, finalValue),   //
-                                                         createPropertyMapEntry(duration, 1.),              //
-                                                         createPropertyMapEntry(round_off_time, .15),       //
-                                                         createPropertyMapEntry(impulse_time0, .2),         //
-                                                         createPropertyMapEntry(impulse_time1, .15)});
-        }
-        FunctionGenerator<double> funcGen({{gr::tag::SAMPLE_RATE.name(), 128.f}, {"segments", segments}});
-        expect(funcGen.check({}).has_value());
-
-        for (const auto& sig : signals) {
-            expect(gr::testing::setAndApply(funcGen, {{"segment", toString(sig)}}).empty()) << "a set of the selector puts the segment in force";
-            expect(eq(funcGen._signal.signal_type, sig));
-
-            std::vector<double> xValues(N), yValues(N);
-            std::iota(xValues.begin(), xValues.end(), 0);
-            std::ranges::generate(yValues, [&funcGen]() { return funcGen.generateSample(); });
-            std::println("Chart {}\n\n", std::string_view(toString(sig)));
-            auto chart = gr::graphs::ImChart<128, 32>({{0., static_cast<double>(N)}, {7., 22.}});
-            expect(chart.draw(xValues, yValues, toString(sig)).has_value());
-            expect(chart.draw().has_value());
-        }
     };
 
     "FunctionGenerator + ClockSource test"_test = [] {
@@ -274,14 +221,6 @@ const boost::ut::suite TagTests = [] {
         expect(eq(sink._samples[50UZ], 5.f)) << "the first segment holds 5";
         expect(eq(sink._samples[325UZ], 30.f)) << "the third segment holds 30";
         expect(eq(sink._samples[600UZ], 20.f)) << "the fifth segment holds 20";
-
-        std::println("\n\nChart FunctionGenerator + ClockSource test\n\n");
-        std::vector<double> xValues(N);
-        std::vector<double> yValues(sink._samples.begin(), sink._samples.end());
-        std::iota(xValues.begin(), xValues.end(), 0);
-        auto chart = gr::graphs::ImChart<128, 32>({{0., static_cast<double>(N)}, {0., 35.}});
-        expect(chart.draw(xValues, yValues, "Signal").has_value());
-        expect(chart.draw().has_value());
     };
 
     "FunctionGenerator + ClockSource FAIR test"_test = [] {
@@ -344,14 +283,6 @@ const boost::ut::suite TagTests = [] {
         const std::size_t inThird = static_cast<std::size_t>(325.f * sample_rate / 1000.f);
         expect(fatal(lt(inThird, sink._samples.size())));
         expect(eq(sink._samples[inThird], 30.f)) << "the timing event's context selects its segment";
-
-        std::println("\n\nFunctionGenerator + ClockSource FAIR test\n\n");
-        std::vector<double> xValues(N);
-        std::vector<double> yValues(sink._samples.begin(), sink._samples.end());
-        std::iota(xValues.begin(), xValues.end(), 0);
-        auto chart = gr::graphs::ImChart<128, 32>({{0., static_cast<double>(N)}, {0., 35.}});
-        expect(chart.draw(xValues, yValues, "Signal").has_value());
-        expect(chart.draw().has_value());
     };
 
     "ClockSource repeat_period emits tags across cycles"_test = [] {

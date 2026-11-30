@@ -15,7 +15,6 @@
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
 
-#include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
 #include <gnuradio-4.0/filter/SavitzkyGolayFilter.hpp>
 #include <gnuradio-4.0/filter/SvdDenoiser.hpp>
@@ -462,11 +461,7 @@ auto computeRms(const std::vector<double>& filtered, const std::vector<double>& 
 
 const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
     using namespace boost::ut;
-    using namespace gr::graphs;
     using namespace gr::blocks::filter;
-
-    constexpr std::size_t kChartWidth  = 160UZ;
-    constexpr std::size_t kChartHeight = 50UZ;
 
     "sinusoid smoothing"_test = [] {
         constexpr std::size_t N = 400UZ;
@@ -474,11 +469,10 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         std::mt19937                     gen(42);
         std::normal_distribution<double> noise(0.0, 0.4);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = std::sin(2.0 * std::numbers::pi_v<double> * static_cast<double>(i) / 80.0);
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = std::sin(2.0 * std::numbers::pi_v<double> * static_cast<double>(i) / 80.0);
+            noisy[i] = clean[i] + noise(gen);
         }
 
         SavitzkyGolayFilter<double> sgFilter;
@@ -502,13 +496,6 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
 
         printStats("sinusoid", noisyRms, sgRms, svdRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, sgFiltered, "SG").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(sgRms, noisyRms)) << "SG reduces noise";
         expect(lt(svdRms, noisyRms)) << "SVD reduces noise";
     };
@@ -519,11 +506,10 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         std::mt19937                     gen(123);
         std::normal_distribution<double> noise(0.0, 0.15);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = (i < N / 2UZ) ? 0.0 : 1.0;
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = (i < N / 2UZ) ? 0.0 : 1.0;
+            noisy[i] = clean[i] + noise(gen);
         }
 
         SavitzkyGolayFilter<double> sgFilter;
@@ -539,13 +525,6 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
             sgFiltered[i]  = filterOne(sgFilter, noisy[i]);
             svdFiltered[i] = filterOne(svdFilter, noisy[i]);
         }
-
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, sgFiltered, "SG").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
     };
 
     "Gaussian peak"_test = [] {
@@ -556,12 +535,11 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         std::mt19937                     gen(456);
         std::normal_distribution<double> noise(0.0, 0.15);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            double x   = static_cast<double>(i) - static_cast<double>(centre);
-            clean[i]   = std::exp(-x * x / (2.0 * sigma * sigma));
-            noisy[i]   = clean[i] + noise(gen);
+            double x = static_cast<double>(i) - static_cast<double>(centre);
+            clean[i] = std::exp(-x * x / (2.0 * sigma * sigma));
+            noisy[i] = clean[i] + noise(gen);
         }
 
         SavitzkyGolayFilter<double> sgFilter;
@@ -585,13 +563,6 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
 
         printStats("Gaussian", noisyRms, sgRms, svdRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, sgFiltered, "SG").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(sgRms, noisyRms)) << "SG reduces noise";
         expect(lt(svdRms, noisyRms)) << "SVD reduces noise";
     };
@@ -604,10 +575,9 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         std::mt19937                     gen(789);
         std::normal_distribution<double> noise(0.0, 0.3);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         double              phase = 0.0;
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i]  = static_cast<double>(i);
             double t    = static_cast<double>(i) / static_cast<double>(N);
             double freq = fMin + (fMax - fMin) * t * t;
             clean[i]    = std::sin(phase);
@@ -635,13 +605,6 @@ const boost::ut::suite<"SG vs SVD comparison"> comparisonTests = [] {
         double                svdRms   = computeRms(svdFiltered, clean, skipN, 23UZ);
 
         printStats("chirp", noisyRms, sgRms, svdRms);
-
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, sgFiltered, "SG").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
 
         expect(lt(sgRms, noisyRms)) << "SG reduces noise";
         expect(lt(svdRms, noisyRms)) << "SVD reduces noise";

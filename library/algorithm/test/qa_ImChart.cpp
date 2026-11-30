@@ -1,6 +1,9 @@
 #include <boost/ut.hpp>
 
+#include <cmath>
+#include <numbers>
 #include <random>
+#include <vector>
 
 #include <format>
 
@@ -276,6 +279,66 @@ const boost::ut::suite<"ImChart"> windowTests = [] {
 
         const auto traces = chart.drawMountainRange(xValues, std::vector<std::vector<double>>{yValues}, "below zero");
         expect(fatal(!traces.has_value()));
+    };
+};
+
+const boost::ut::suite<"mountain range visualisation"> mountainRangeTests = [] {
+    using namespace boost::ut;
+    using namespace gr::graphs;
+
+    "basic mountain range"_test = [] {
+        ImChart<180UZ, 30UZ> chart;
+
+        constexpr std::size_t            nPoints = 1000;
+        constexpr std::size_t            nTraces = 5;
+        std::vector<double>              xValues(nPoints);
+        std::vector<std::vector<double>> traces(nTraces);
+
+        for (std::size_t i = 0; i < nPoints; ++i) {
+            xValues[i] = static_cast<double>(i);
+        }
+        for (std::size_t t = 0; t < nTraces; ++t) {
+            traces[t].resize(nPoints);
+            double phase = static_cast<double>(t) * 0.5;
+            for (std::size_t i = 0; i < nPoints; ++i) {
+                traces[t][i] = std::sin(2.0 * std::numbers::pi_v<double> * static_cast<double>(i) / 200.0 + phase);
+            }
+        }
+
+        expect(chart.drawMountainRange(xValues, traces, "wave").has_value());
+        expect(chart.draw().has_value());
+    };
+
+    "mountain range with custom offsets"_test = [] {
+        ImChart<180UZ, 60UZ> chart;
+
+        constexpr std::size_t            nPoints     = 8000UZ;
+        constexpr std::size_t            nTraces     = 24UZ;
+        constexpr double                 sigma1      = 200.0;
+        constexpr double                 centre1Base = 0.25 * static_cast<double>(nPoints);
+        constexpr double                 centre2     = 0.75 * static_cast<double>(nPoints);
+        constexpr double                 sigma2Base  = 150.0;
+        std::vector<double>              xValues(nPoints);
+        std::vector<std::vector<double>> traces(nTraces);
+
+        for (std::size_t i = 0; i < nPoints; ++i) {
+            xValues[i] = static_cast<double>(i);
+        }
+        for (std::size_t t = 0; t < nTraces; ++t) {
+            traces[t].resize(nPoints);
+            double phase   = 5.0 * std::numbers::pi_v<double> * static_cast<double>(t) / static_cast<double>(nTraces);
+            double centre1 = centre1Base + sigma1 * std::sin(phase);
+            double sigma2  = sigma2Base * (2.0 + 0.5 * std::sin(phase));
+
+            for (std::size_t i = 0; i < nPoints; ++i) {
+                double x1    = static_cast<double>(i) - centre1;
+                double x2    = static_cast<double>(i) - centre2;
+                traces[t][i] = std::exp(-x1 * x1 / (2.0 * sigma1 * sigma1)) + std::exp(-x2 * x2 / (2.0 * sigma2 * sigma2));
+            }
+        }
+
+        expect(chart.drawMountainRange(xValues, traces, "peak", 1UZ, 1UZ, 0UZ).has_value());
+        expect(chart.draw().has_value());
     };
 };
 

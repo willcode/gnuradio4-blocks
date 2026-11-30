@@ -6,7 +6,6 @@
 #include <random>
 #include <vector>
 
-#include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetMath.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
 #include <gnuradio-4.0/algorithm/filter/SavitzkyGolay.hpp>
@@ -493,11 +492,7 @@ auto computeRms(const std::vector<double>& filtered, const std::vector<double>& 
 
 const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
     using namespace boost::ut;
-    using namespace gr::graphs;
     using namespace gr::algorithm::savitzky_golay;
-
-    constexpr std::size_t kChartWidth  = 160UZ;
-    constexpr std::size_t kChartHeight = 50UZ;
 
     "smoothing comparison"_test = [] {
         constexpr std::size_t N = 300UZ;
@@ -505,11 +500,10 @@ const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
         std::mt19937                     gen(42);
         std::normal_distribution<double> noise(0.0, 0.3);
 
-        std::vector<double> xValues(N), clean(N), noisy(N), sg5(N), sg11(N), sg21(N);
+        std::vector<double> clean(N), noisy(N), sg5(N), sg11(N), sg21(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = std::sin(2.0 * std::numbers::pi_v<double> * static_cast<double>(i) / 50.0);
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = std::sin(2.0 * std::numbers::pi_v<double> * static_cast<double>(i) / 50.0);
+            noisy[i] = clean[i] + noise(gen);
         }
 
         Config<double> config{.boundaryPolicy = BoundaryPolicy::reflect};
@@ -528,14 +522,6 @@ const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
 
         std::println(stderr, "[SG smoothing] noisy={:.4f}, W=5:{:.4f}, W=11:{:.4f}, W=21:{:.4f}", noisyRms, sg5Rms, sg11Rms, sg21Rms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, sg5, "W=5").has_value());
-        expect(chart.draw(xValues, sg11, "W=11").has_value());
-        expect(chart.draw(xValues, sg21, "W=21").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(sg5Rms, noisyRms));
         expect(lt(sg11Rms, sg5Rms));
         expect(lt(sg21Rms, sg11Rms));
@@ -548,10 +534,9 @@ const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
         std::mt19937                     gen(123);
         std::normal_distribution<double> noise(0.0, 0.02);
 
-        std::vector<double> xValues(N), clean(N), noisy(N), deriv(N), trueDeriv(N);
+        std::vector<double> clean(N), noisy(N), deriv(N), trueDeriv(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
             double x     = static_cast<double>(i) * delta;
-            xValues[i]   = x;
             clean[i]     = std::sin(x);
             noisy[i]     = clean[i] + noise(gen);
             trueDeriv[i] = std::cos(x);
@@ -569,12 +554,6 @@ const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
 
         std::println(stderr, "[SG derivative] rms error = {:.4f}", derivRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "sin(x)+noise").has_value());
-        expect(chart.draw(xValues, deriv, "d/dx SG").has_value());
-        expect(chart.draw(xValues, trueDeriv, "cos(x)").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(derivRms, 0.15)) << "derivative accuracy";
     };
 
@@ -586,12 +565,11 @@ const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
         std::mt19937                     gen(456);
         std::normal_distribution<double> noise(0.0, 0.1);
 
-        std::vector<double> xValues(N), clean(N), noisy(N), single(N), zeroPhase(N);
+        std::vector<double> clean(N), noisy(N), single(N), zeroPhase(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            double x   = static_cast<double>(i) - static_cast<double>(centre);
-            clean[i]   = std::exp(-x * x / (2.0 * sigma * sigma));
-            noisy[i]   = clean[i] + noise(gen);
+            double x = static_cast<double>(i) - static_cast<double>(centre);
+            clean[i] = std::exp(-x * x / (2.0 * sigma * sigma));
+            noisy[i] = clean[i] + noise(gen);
         }
 
         Config<double> config{.boundaryPolicy = BoundaryPolicy::reflect};
@@ -609,25 +587,14 @@ const boost::ut::suite<"Savitzky-Golay visual comparison"> visualTests = [] {
 
         std::println(stderr, "[zero-phase] peak positions: clean={}, single={}, zero-phase={}", cleanIdx, singleIdx, zeroPhaseIdx);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, single, "single").has_value());
-        expect(chart.draw(xValues, zeroPhase, "zero-phase").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(le(std::abs(static_cast<std::ptrdiff_t>(cleanIdx) - static_cast<std::ptrdiff_t>(zeroPhaseIdx)), 1)) << "zero-phase preserves peak position";
     };
 };
 
 const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
     using namespace boost::ut;
-    using namespace gr::graphs;
     using namespace gr::algorithm::savitzky_golay;
     using namespace gr::filter;
-
-    constexpr std::size_t kChartWidth  = 180UZ;
-    constexpr std::size_t kChartHeight = 60UZ;
 
     "single sinusoid"_test = [] {
         constexpr std::size_t N       = 1000UZ;
@@ -637,11 +604,10 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         std::mt19937                     gen(42);
         std::normal_distribution<double> noise(0.0, 0.5);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = std::sin(2.0 * std::numbers::pi_v<double> * fSignal * static_cast<double>(i));
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = std::sin(2.0 * std::numbers::pi_v<double> * fSignal * static_cast<double>(i));
+            noisy[i] = clean[i] + noise(gen);
         }
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
@@ -672,14 +638,6 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         printStats("sinusoid", noisyRms, lpRms, sgCentredRms, sgCausalRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, sgCentredFiltered, "SG-centred").has_value());
-        expect(chart.draw(xValues, sgCausalFiltered, "SG-causal").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -694,11 +652,10 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         std::mt19937                     gen(123);
         std::normal_distribution<double> noise(0.0, 0.4);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = std::sin(2.0 * std::numbers::pi_v<double> * f1 * static_cast<double>(i)) + 0.5 * std::sin(2.0 * std::numbers::pi_v<double> * f2 * static_cast<double>(i));
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = std::sin(2.0 * std::numbers::pi_v<double> * f1 * static_cast<double>(i)) + 0.5 * std::sin(2.0 * std::numbers::pi_v<double> * f2 * static_cast<double>(i));
+            noisy[i] = clean[i] + noise(gen);
         }
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
@@ -729,14 +686,6 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         printStats("multi-tone", noisyRms, lpRms, sgCentredRms, sgCausalRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, sgCentredFiltered, "SG-centred").has_value());
-        expect(chart.draw(xValues, sgCausalFiltered, "SG-causal").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -749,9 +698,8 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         std::mt19937                     gen(456);
         std::normal_distribution<double> noise(0.0, 0.3);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i]      = static_cast<double>(i);
             double t        = static_cast<double>(i) / static_cast<double>(N);
             double envelope = std::exp(-2.0 * t);
             clean[i]        = envelope * std::sin(2.0 * std::numbers::pi_v<double> * 4.0 * t);
@@ -786,14 +734,6 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         printStats("damped", noisyRms, lpRms, sgCentredRms, sgCausalRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, sgCentredFiltered, "SG-centred").has_value());
-        expect(chart.draw(xValues, sgCausalFiltered, "SG-causal").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -806,11 +746,10 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         std::mt19937                     gen(789);
         std::normal_distribution<double> noise(0.0, 0.4);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = 0.5 + 0.8 * static_cast<double>(i) / static_cast<double>(N);
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = 0.5 + 0.8 * static_cast<double>(i) / static_cast<double>(N);
+            noisy[i] = clean[i] + noise(gen);
         }
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
@@ -840,14 +779,6 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         double sgCausalRms  = computeRms(sgCausalFiltered, clean, skipStart, skipEnd, sgCausalDelay);
 
         printStats("DC+ramp", noisyRms, lpRms, sgCentredRms, sgCausalRms);
-
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, sgCentredFiltered, "SG-centred").has_value());
-        expect(chart.draw(xValues, sgCausalFiltered, "SG-causal").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
 
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
@@ -908,14 +839,6 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         printStats("Gaussian", noisyRms, maRms, sgCentredRms, sgCausalRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(cleanDs.axis_values[0], noisySignal, "noisy").has_value());
-        expect(chart.draw(cleanDs.axis_values[0], maSignal, "MA").has_value());
-        expect(chart.draw(cleanDs.axis_values[0], sgCentredFiltered, "SG-centred").has_value());
-        expect(chart.draw(cleanDs.axis_values[0], sgCausalFiltered, "SG-causal").has_value());
-        expect(chart.draw(cleanDs.axis_values[0], cleanSignal, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
         expect(lt(maRms, noisyRms)) << "MA should reduce noise";
@@ -929,11 +852,10 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         std::mt19937                     gen(999);
         std::normal_distribution<double> noise(0.0, 1.0);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = std::sin(2.0 * std::numbers::pi_v<double> * fSignal * static_cast<double>(i));
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = std::sin(2.0 * std::numbers::pi_v<double> * fSignal * static_cast<double>(i));
+            noisy[i] = clean[i] + noise(gen);
         }
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
@@ -964,14 +886,6 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
 
         printStats("high noise", noisyRms, lpRms, sgCentredRms, sgCausalRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, sgCentredFiltered, "SG-centred").has_value());
-        expect(chart.draw(xValues, sgCausalFiltered, "SG-causal").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(sgCausalRms, noisyRms)) << "SG-causal should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -986,10 +900,9 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         std::mt19937                     gen(12345);
         std::normal_distribution<double> noise(0.0, 0.5);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         double              phase = 0.0;
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i]  = static_cast<double>(i);
             double t    = static_cast<double>(i) / static_cast<double>(N);
             double t8   = std::pow(t, 2.0);
             double freq = fMin + (fMax - fMin) * t8;
@@ -1026,14 +939,6 @@ const boost::ut::suite<"SG vs LP denoising comparison"> sgVsLpTests = [] {
         double sgCausalRms  = computeRms(sgCausalFiltered, clean, skipStart, skipEnd, sgCausalDelay);
 
         printStats("chirp", noisyRms, lpRms, sgCentredRms, sgCausalRms);
-
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, sgCentredFiltered, "SG-centred").has_value());
-        expect(chart.draw(xValues, sgCausalFiltered, "SG-causal").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
 
         expect(lt(sgCentredRms, noisyRms)) << "SG-centred should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";

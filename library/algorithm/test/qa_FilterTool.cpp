@@ -8,7 +8,6 @@
 #include <ranges>
 #include <vector>
 
-#include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
 #include <gnuradio-4.0/algorithm/math/UncertainValueFormatter.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
@@ -72,47 +71,6 @@ void printFilter(std::string_view name, const Container& filters) {
     narrowed.reserve(sections.size());
     std::ranges::transform(sections, std::back_inserter(narrowed), narrowSection);
     return narrowed;
-}
-
-template<std::size_t width = 51, std::size_t height = 21>
-void poleZeroPlot(const gr::filter::iir::PoleZeroLocations& value, double radius = 2.0) {
-    constexpr std::size_t samples = 360Z;
-    std::vector<double>   xCircle(samples);
-    std::vector<double>   yCircle(samples);
-
-    auto angles = std::views::iota(0UZ, samples) | std::views::transform([](auto i) { return 2. * std::numbers::pi * static_cast<double>(i) / static_cast<double>(samples); });
-    std::ranges::transform(angles, xCircle.begin(), [](double angle) { return std::cos(angle); });
-    std::ranges::transform(angles, yCircle.begin(), [](double angle) { return std::sin(angle); });
-
-    std::vector<double> xPoles(value.poles.size());
-    std::vector<double> yPoles(value.poles.size());
-    std::ranges::transform(value.poles, xPoles.begin(), [](auto pole) { return pole.real(); });
-    std::ranges::transform(value.poles, yPoles.begin(), [](auto pole) { return pole.imag(); });
-
-    std::vector<double> xZeros(value.zeros.size());
-    std::vector<double> yZeros(value.zeros.size());
-    std::ranges::transform(value.zeros, xZeros.begin(), [](auto pole) { return pole.real(); });
-    std::ranges::transform(value.zeros, yZeros.begin(), [](auto pole) { return pole.imag(); });
-
-    radius = std::max(radius, std::max(*std::max_element(xPoles.begin(), xPoles.end()), *std::max_element(yPoles.begin(), yPoles.end())));
-
-    radius            = std::ceil(15 * radius) / 10.0;
-    auto chart        = gr::graphs::ImChart<width, height>({{-radius, +radius}, {-radius, +radius}});
-    chart.axis_name_x = "Re";
-    chart.axis_name_y = "Im";
-    boost::ut::expect(chart.drawAxes().has_value());
-
-    chart._lastColor = gr::graphs::Color::Type::White;
-    boost::ut::expect(chart.draw(xCircle, yCircle).has_value());
-    chart._lastColor  = chart.kFirstColor;
-    chart._n_datasets = 0;
-    chart._datasets   = {};
-
-    boost::ut::expect(chart.template draw<gr::graphs::Style::Marker>(xPoles, yPoles, "poles").has_value());
-    boost::ut::expect(chart.template draw<gr::graphs::Style::Marker>(xZeros, yZeros, "zeros").has_value());
-
-    chart.drawLegend();
-    chart.printScreen();
 }
 
 const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
@@ -643,11 +601,7 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
     };
 
     tag("visual") / "basic analog low-/high-/band-pass filter - frequency"_test = []() {
-        using namespace gr::graphs;
-        using T                 = float;
         using PoleZeroLocations = gr::filter::iir::PoleZeroLocations;
-        constexpr double fMin   = 0.1;
-        constexpr double fMax   = 1'000.0;
 
         auto sequence_range = [](auto start, auto end, auto step) {
             using namespace std::views; // for iota and transform
@@ -659,130 +613,14 @@ const boost::ut::suite<"IIR FilterTool"> iirFilterToolTests = [] {
             std::ranges::move(subrange, std::back_inserter(frequencies));
         }
 
-        constexpr iir::Design   filterDesign     = butterworth;
-        constexpr std::size_t   order            = 5UZ;
-        const PoleZeroLocations filter1          = iir::designAnalogFilter(Type::lowpass, {.order = order, .fLow = 1., .attenuationDb = 40}, filterDesign).value();
-        const auto              digitalFilter1   = iir::designFilter<T>(Type::lowpass, {.order = order, .fLow = 1., .attenuationDb = 40, .fs = fMax}, filterDesign).value();
-        std::vector<double>     lowPassResponse  = calculateFrequencyResponse<MagnitudeDB>(frequencies, filter1);
-        std::vector<double>     lowPassDigital   = calculateFrequencyResponse<MagnitudeDB>(frequencies, static_cast<T>(fMax), digitalFilter1);
-        const PoleZeroLocations filter2          = iir::designAnalogFilter(Type::highpass, {.order = order, .fHigh = 10., .attenuationDb = 40}, filterDesign).value();
-        const auto              digitalFilter2   = iir::designFilter<T>(Type::highpass, {.order = order, .fHigh = 10., .attenuationDb = 40, .fs = fMax}, filterDesign).value();
-        std::vector<double>     highPassResponse = calculateFrequencyResponse<MagnitudeDB>(frequencies, filter2);
-        std::vector<double>     highPassDigital  = calculateFrequencyResponse<MagnitudeDB>(frequencies, static_cast<T>(fMax), digitalFilter2);
-        const PoleZeroLocations filter3          = iir::designAnalogFilter(Type::bandpass, {.order = order, .fLow = 1., .fHigh = 10., .attenuationDb = 40}, filterDesign).value();
-        const auto              digitalFilter3   = iir::designFilter<T>(Type::bandpass, {.order = order, .fLow = 1., .fHigh = 10., .attenuationDb = 40, .fs = fMax}, filterDesign).value();
-        std::vector<double>     bandPassResponse = calculateFrequencyResponse<MagnitudeDB>(frequencies, filter3);
-        std::vector<double>     bandPassDigital  = calculateFrequencyResponse<MagnitudeDB>(frequencies, static_cast<T>(fMax), digitalFilter3);
+        constexpr iir::Design   filterDesign    = butterworth;
+        constexpr std::size_t   order           = 5UZ;
+        const PoleZeroLocations filter1         = iir::designAnalogFilter(Type::lowpass, {.order = order, .fLow = 1., .attenuationDb = 40}, filterDesign).value();
+        std::vector<double>     lowPassResponse = calculateFrequencyResponse<MagnitudeDB>(frequencies, filter1);
 
         expect(ge(frequencies.size(), 1UZ));
         expect(eq(frequencies.size(), lowPassResponse.size()));
-        // pole-zero plots:
-        poleZeroPlot(iir::calculateFilterButterworth(order), 1.2);
-        poleZeroPlot(iir::calculateFilterChebyshevType2(order), 2.2);
-        poleZeroPlot(iir::lowPassProtoToBandPass(iir::calculateFilterChebyshevType2(order, 40.), {.fLow = 10., .fHigh = 20.}), order);
-
-        // plot
-        auto chart        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{fMin, fMax}, {-45., +5}});
-        chart.axis_name_x = "[Hz]";
-        chart.axis_name_y = "[dB]";
-        expect(chart.draw(frequencies, lowPassResponse, "low").has_value());
-        expect(chart.draw(frequencies, highPassResponse, "high").has_value());
-        expect(chart.draw(frequencies, bandPassResponse, "band-pass").has_value());
-
-        expect(chart.draw(frequencies, lowPassDigital, std::format("IIR low(N={})", countFilterCoefficients(digitalFilter1))).has_value());
-        expect(chart.draw(frequencies, highPassDigital, std::format("high({})", countFilterCoefficients(digitalFilter2))).has_value());
-        expect(chart.draw(frequencies, bandPassDigital, std::format("band-pass({})", countFilterCoefficients(digitalFilter3))).has_value());
-        expect(chart.draw().has_value());
     };
-
-    tag("visual") / "basic IIR band-pass filter frequency"_test = []() {
-        using namespace gr::filter::iir;
-        using T                       = float;
-        constexpr double fs           = 1000.;
-        constexpr Design filterDesign = butterworth;
-        constexpr double xMin         = 0.0;
-        constexpr double xMax         = 2.01;
-
-        std::vector<double> xValues(static_cast<std::size_t>((xMax - xMin) * fs));
-        for (std::size_t i = 0UZ; i < xValues.size(); ++i) {
-            xValues[i] = xMin + static_cast<double>(i) / fs;
-        }
-
-        auto chart        = gr::graphs::ImChart<120, 16>({{xMin, xMax}, {-5.0, +5.0}});
-        chart.axis_name_x = "time [s]";
-        chart.axis_name_y = "IIR filter amplitude [a.u.]";
-
-        const auto digitalBandPass = iir::designFilter<T>(Type::bandpass, {.order = 4UZ, .fLow = 4., .fHigh = 6., .fs = fs}, filterDesign).value();
-
-        const auto secondOrderLowPass = FilterCoefficients<T>{{static_cast<T>(1. / 6474.5), static_cast<T>(2. / 6474.5), static_cast<T>(1. / 6474.5)}, {1, static_cast<T>(-1.96454), static_cast<T>(0.96515)}};
-        printFilter("secondOrderLowPass", secondOrderLowPass);
-
-        for (const auto& frequency : {3.0, 3.5, 5., 6.5, 7.0}) {
-            auto filter = Filter<T, 32UZ>(digitalBandPass);
-            // auto filter = Filter<double>(secondOrderLowPass);
-            // auto filter = Filter<double>(simpleLowPass);
-            std::vector<double> yValue(xValues.size());
-            std::vector<double> yFiltered(xValues.size());
-            std::transform(xValues.cbegin(), xValues.cend(), yValue.begin(), [frequency](double t) { return 3.0 * std::sin(2. * std::numbers::pi * frequency * t); });
-            std::transform(yValue.cbegin(), yValue.cend(), yFiltered.begin(), [&filter](double y) { return filter.processOne(static_cast<T>(y)); });
-            expect(chart.draw(xValues, yFiltered, std::format("filtered@{}Hz", frequency)).has_value());
-        }
-
-        expect(chart.draw().has_value());
-    };
-
-    tag("visual") / "basic FIR/IIR step-response with UncertainValue Propagation"_test = [](const bool useFIR) {
-        using namespace gr::filter::iir;
-        using namespace gr::filter::fir;
-        using enum gr::algorithm::window::Type;
-        const double     noiseFigure   = useFIR ? 2.5 : 5.0;
-        constexpr double fs            = 100.;
-        constexpr double xMin          = 0.0;
-        constexpr double xMax          = 2.01;
-        constexpr double stepPosition  = 0.25;
-        constexpr double stepAmplitude = 3.0;
-
-        std::vector<double> xValues(static_cast<std::size_t>((xMax - xMin) * fs));
-        std::vector<double> yValue(xValues.size());
-        for (std::size_t i = 0UZ; i < xValues.size(); ++i) {
-            xValues[i] = xMin + static_cast<double>(i) / fs;
-        }
-        std::transform(xValues.cbegin(), xValues.cend(), yValue.begin(), [](double t) { return t < stepPosition ? 0.0 : stepAmplitude; });
-
-        std::println("");
-        using Un = gr::UncertainValue<double>;
-        for (const auto& frequency : {1.0, 2.0, 4.0}) {
-            std::vector<FilterCoefficients<double>> digitalLowPass = useFIR ? std::vector{fir::designFilter<double>(Type::lowpass, {.order = 1UZ, .fLow = frequency, .fs = fs}, hamming).value()} : iir::designFilter<double>(Type::lowpass, {.order = 2UZ, .fLow = frequency, .fs = fs}, bessel).value();
-            auto                                    filter         = ErrorPropagatingFilter<Un>(digitalLowPass);
-            filter.reset({0.0, noiseFigure});
-
-            std::vector<Un>     yFiltered(xValues.size());
-            std::vector<double> yMean(xValues.size());
-            std::vector<double> yMin(xValues.size());
-            std::vector<double> yMax(xValues.size());
-            std::transform(yValue.cbegin(), yValue.cend(), yFiltered.begin(), [&filter, &noiseFigure](double y) { return filter.processOne({y, noiseFigure}); });
-            std::transform(yFiltered.cbegin(), yFiltered.cend(), yMean.begin(), [](Un val) { return gr::value(val); });
-            std::transform(yFiltered.cbegin(), yFiltered.cend(), yMin.begin(), [](Un val) { return gr::value(val) - gr::uncertainty(val); });
-            std::transform(yFiltered.cbegin(), yFiltered.cend(), yMax.begin(), [](Un val) { return gr::value(val) + gr::uncertainty(val); });
-
-            auto chart        = gr::graphs::ImChart<120, 18>({{xMin, xMax}, {-1.0, +4.0}});
-            chart.axis_name_x = "time [s]";
-            chart.axis_name_y = std::string(useFIR ? "FIR" : "IIR") + " filter amplitude [a.u.]";
-            expect(chart.draw(xValues, yValue, "reference").has_value());
-
-            if (useFIR) {
-                chart._lastColor = gr::graphs::Color::next(chart._lastColor);
-            }
-            const auto colourSave = chart._lastColor;
-            expect(chart.draw(xValues, yMin, "").has_value());
-            chart._lastColor = colourSave;
-            expect(chart.draw(xValues, yMax, "").has_value());
-            chart._lastColor = colourSave;
-            expect(chart.draw(xValues, yMean, std::format("LP@{}Hz - input {:.2} vs output {:.2} noise figure", frequency, noiseFigure, gr::uncertainty(yFiltered.back()))).has_value());
-            expect(chart.draw().has_value());
-            std::println("");
-        }
-    } | std::vector{true, false};
 
     "quantitative FIR/IIR step-response-pass with UncertainValue Propagation"_test = [](const bool useFIR) {
         using namespace gr::filter::iir;
@@ -954,79 +792,6 @@ const boost::ut::suite<"FIR FilterTool"> firFilterToolTests = [] {
         expect(that % !okNull) << "a null cannot be a normalization reference";
         expect(approx(atNull, 0., 1e-15));
     };
-
-    tag("visual") / "basic fir tests"_test = []() {
-        using namespace gr::graphs;
-        constexpr auto kFilterParams = FilterParameters{.order = 4UZ, .fLow = 1.0, .fHigh = 10.0, .gain = 0.5, .attenuationDb = 50., .fs = 1000.0};
-
-        using enum gr::algorithm::window::Type;
-        const auto window = kaiser;
-        using enum gr::filter::Type;
-
-        // generate test frequency range
-        auto sequence_range = [](auto start, auto end, auto step) {
-            using namespace std::views; // for iota and transform
-            return iota(1, (end - start) / step + 2) | transform([=](auto i) { return start + step * (i - 1); });
-        };
-        std::vector<double> frequencies;
-        for (auto subrange : {sequence_range(0.1, 0.9, 0.01), sequence_range(1.0, 9.0, 0.01), sequence_range(10.0, 90.0, 0.1), sequence_range(100.0, 490.0, 10.0)}) {
-            std::ranges::move(subrange, std::back_inserter(frequencies));
-        }
-        const auto          lowPassFilter    = fir::designFilter<double>(lowpass, kFilterParams, window).value();
-        const auto          highPassFilter   = fir::designFilter<double>(highpass, kFilterParams, window).value();
-        const auto          bandPassFilter   = fir::designFilter<double>(bandpass, kFilterParams, window).value();
-        std::vector<double> lowPassResponse  = calculateFrequencyResponse<MagnitudeDB>(frequencies, kFilterParams.fs, lowPassFilter);
-        std::vector<double> highPassResponse = calculateFrequencyResponse<MagnitudeDB>(frequencies, kFilterParams.fs, highPassFilter);
-        std::vector<double> bandPassResponse = calculateFrequencyResponse<MagnitudeDB>(frequencies, kFilterParams.fs, bandPassFilter);
-
-        // plots
-        auto chart        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{0.1, kFilterParams.fs}, {-45., +5}});
-        chart.axis_name_x = "[Hz]";
-        chart.axis_name_y = "[dB]";
-        expect(chart.draw(frequencies, lowPassResponse, std::format("FIR low(N={})", countFilterCoefficients(lowPassFilter))).has_value());
-        expect(chart.draw(frequencies, highPassResponse, std::format("high({})", countFilterCoefficients(highPassFilter))).has_value());
-        expect(chart.draw(frequencies, bandPassResponse, std::format("band-pass({})", countFilterCoefficients(bandPassFilter))).has_value());
-        expect(chart.draw().has_value());
-
-        auto highPassResponses        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{0.1, kFilterParams.fs}, {-45., +5}});
-        highPassResponses.axis_name_x = "[Hz]";
-        highPassResponses.axis_name_y = "band-stop response [dB]";
-        for (auto& windowType : {kaiser, hamming, rectangular, hann, blackman_nuttall}) {
-            auto                filter   = fir::designFilter<double>(bandstop, kFilterParams, windowType).value();
-            std::vector<double> response = calculateFrequencyResponse<MagnitudeDB>(frequencies, kFilterParams.fs, filter);
-            expect(highPassResponses.draw(frequencies, response, std::format("{}({})", enum_name(windowType), filter.b.size())).has_value());
-        }
-        expect(highPassResponses.draw().has_value());
-    };
-
-    tag("visual") / "basic FIR band-pass filter frequency"_test = []() {
-        constexpr auto   kFilterParams = FilterParameters{.order = 2UZ, .fLow = 4., .fHigh = 6., .attenuationDb = 50, .fs = 1000.0};
-        constexpr double xMin          = 0.0;
-        constexpr double xMax          = 2.01;
-
-        std::vector<double> xValues(static_cast<std::size_t>((xMax - xMin) * kFilterParams.fs));
-        for (std::size_t i = 0UZ; i < xValues.size(); ++i) {
-            xValues[i] = xMin + static_cast<double>(i) / kFilterParams.fs;
-        }
-
-        auto chart        = gr::graphs::ImChart<120, 16>({{xMin, xMax}, {-5.0, +5.0}});
-        chart.axis_name_x = "time [s]";
-        chart.axis_name_y = "FIR filter amplitude [a.u.]";
-
-        const auto window          = gr::algorithm::window::Type::kaiser;
-        const auto digitalBandPass = fir::designFilter<double>(Type::bandpass, kFilterParams, window).value();
-        // printFilter("digitalBandPass", digitalBandPass);
-        for (const auto& frequency : {3.0, 3.5, 5., 6.5, 7.0}) {
-            auto                filter = Filter<double>(digitalBandPass);
-            std::vector<double> yValue(xValues.size());
-            std::vector<double> yFiltered(xValues.size());
-            std::transform(xValues.cbegin(), xValues.cend(), yValue.begin(), [frequency](double t) { return 3.0 * std::sin(2. * std::numbers::pi * frequency * t); });
-            std::transform(yValue.cbegin(), yValue.cend(), yFiltered.begin(), [&filter](double y) { return filter.processOne(y); });
-            expect(chart.draw(xValues, yFiltered, std::format("filtered@{}Hz", frequency)).has_value()) << std::format("filtered@{}Hz is drawn", frequency);
-        }
-
-        expect(chart.draw().has_value());
-    };
 };
 
 const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
@@ -1037,62 +802,6 @@ const boost::ut::suite<"2nd-order resonator"> _resonsatorTests = [] {
     using enum gr::filter::Type;
     using enum iir::Design;
     using magic_enum::enum_name;
-
-    tag("visual") / "visual frequency-domain"_test = []() {
-        using namespace gr::graphs;
-        constexpr double fs = 1000.0;
-
-        // generate test frequency range
-        auto sequence_range = [](auto start, auto end, auto step) {
-            using namespace std::views; // for iota and transform
-            return iota(1, (end - start) / step + 2) | transform([=](auto i) { return start + step * (i - 1); });
-        };
-        std::vector<double> frequencies;
-        for (auto subrange : {sequence_range(0.1, 0.9, 0.01), sequence_range(1.0, 9.0, 0.01), sequence_range(10.0, 90.0, 0.1), sequence_range(100.0, 490.0, 10.0)}) {
-            std::ranges::move(subrange, std::back_inserter(frequencies));
-        }
-        const auto          resonator1         = iir::designResonatorPhysical(fs, 10., 0.01).value();
-        const auto          resonator2         = iir::designResonatorPhysical(fs, 10., 0.10).value();
-        const auto          resonator3         = iir::designResonatorPhysical(fs, 10., 0.999).value();
-        std::vector<double> responseResonator1 = calculateFrequencyResponse<MagnitudeDB>(frequencies, fs, resonator1);
-        std::vector<double> responseResonator2 = calculateFrequencyResponse<MagnitudeDB>(frequencies, fs, resonator2);
-        std::vector<double> responseResonator3 = calculateFrequencyResponse<MagnitudeDB>(frequencies, fs, resonator3);
-
-        // plots
-        auto chart        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{0.1, fs}, {-20., +40}});
-        chart.axis_name_x = "[Hz]";
-        chart.axis_name_y = "[dB]";
-        expect(chart.draw(frequencies, responseResonator1, std::format("Resonator: \\zeta=0.01)", countFilterCoefficients(resonator1))).has_value());
-        expect(chart.draw(frequencies, responseResonator2, std::format("\\zeta=0.1)", countFilterCoefficients(resonator2))).has_value());
-        expect(chart.draw(frequencies, responseResonator3, std::format("\\zeta=1.00)", countFilterCoefficients(resonator3))).has_value());
-        expect(chart.draw().has_value());
-    };
-
-    tag("visual") / "visual time-domain"_test = []() {
-        constexpr double fs   = 1000.0;
-        constexpr double xMin = 0.0;
-        constexpr double xMax = 1.05;
-
-        std::vector<double> xValues(static_cast<std::size_t>((xMax - xMin) * fs));
-        for (std::size_t i = 0UZ; i < xValues.size(); ++i) {
-            xValues[i] = xMin + static_cast<double>(i) / fs;
-        }
-
-        auto chart        = gr::graphs::ImChart<120, 25>({{xMin, xMax}, {-0.15, +2.05}});
-        chart.axis_name_x = "time [s]";
-        chart.axis_name_y = "resonator response [a.u.]";
-
-        for (const auto& zeta : {0.01, 0.1, 0.99}) {
-            auto                filter = Filter<double>(iir::designResonatorPhysical(fs, 10., zeta).value());
-            std::vector<double> yValue(xValues.size());
-            std::vector<double> yFiltered(xValues.size());
-            std::transform(xValues.cbegin(), xValues.cend(), yValue.begin(), [](double t) { return t < 0.05 ? 0.0 : 1.0; });
-            std::transform(yValue.cbegin(), yValue.cend(), yFiltered.begin(), [&filter](double y) { return filter.processOne(y); });
-            expect(chart.draw(xValues, yFiltered, std::format("resonance@zeta={}", zeta)).has_value()) << std::format("resonance@zeta={} is drawn", zeta);
-        }
-
-        expect(chart.draw().has_value());
-    };
 
     "frequency response"_test = []() {
         constexpr double fs        = 1000.0;
@@ -1194,59 +903,6 @@ const boost::ut::suite<"IIR & FIR Benchmarks"> filterBenchmarks = [] {
         expect(le(nIIR, nFIR)) << std::format("{} complexity: #IIR {} vs. #FIR {}", enum_name(filterType), nIIR, nFIR);
         tag("visual") / "filter benchmarks"_test = [&] { std::print("{} complexity: #IIR {} vs. #FIR {}\n", enum_name(filterType), nIIR, nFIR); };
     } | std::vector{lowpass, highpass, bandpass, bandstop};
-
-    "IIR vs. FIR magnitude and phase"_test = []() {
-        using namespace gr::graphs;
-        using enum gr::algorithm::window::Type;
-
-        constexpr FilterParameters kFilterParameter{.order = 4UZ, .fLow = 10., .gain = 0.5, .fs = 1000.};
-        const auto                 iirFilter1 = iir::designFilter<double>(lowpass, kFilterParameter, butterworth).value();
-        const auto                 iirFilter2 = iir::designFilter<double>(lowpass, kFilterParameter, bessel).value();
-        const auto                 firFilter1 = fir::designFilter<double>(lowpass, kFilterParameter, kaiser).value();
-        const auto                 firFilter2 = fir::designFilter<double>(lowpass, kFilterParameter, hamming).value();
-
-        // generate test frequency range
-        auto sequence_range = [](auto start, auto end, auto step) {
-            using namespace std::views; // for iota and transform
-            return iota(1, (end - start) / step + 2) | transform([=](auto i) { return start + step * (i - 1); });
-        };
-        std::vector<double> frequencies;
-        for (auto subrange : {sequence_range(0.1, 0.9, 0.01), sequence_range(1.0, 9.0, 0.01), sequence_range(10.0, 90.0, 0.1), sequence_range(100.0, 490.0, 10.0)}) {
-            std::ranges::move(subrange, std::back_inserter(frequencies));
-        }
-
-        //
-        const auto magResponse = [&frequencies, &kFilterParameter](auto& filter) { return calculateFrequencyResponse<MagnitudeDB>(frequencies, kFilterParameter.fs, filter); };
-
-        auto magnitudeChart        = gr::graphs::ImChart<119, 21, LogAxisTransform>({{0.1, kFilterParameter.fs}, {-45., +5}});
-        magnitudeChart.axis_name_x = "[Hz]";
-        magnitudeChart.axis_name_y = "IIR vs. FIR response [dB]";
-        expect(magnitudeChart.draw(frequencies, magResponse(iirFilter1), std::format("Butterworth(N={})", countFilterCoefficients(iirFilter1))).has_value());
-        expect(magnitudeChart.draw(frequencies, magResponse(iirFilter2), std::format("Bessel({})", countFilterCoefficients(iirFilter1))).has_value());
-        expect(magnitudeChart.draw(frequencies, magResponse(firFilter1), std::format("Kaiser({})", countFilterCoefficients(firFilter1))).has_value());
-        expect(magnitudeChart.draw(frequencies, magResponse(firFilter2), std::format("Hamming({})", countFilterCoefficients(firFilter2))).has_value());
-
-        expect(magnitudeChart.draw().has_value());
-
-        const auto phaseResponse = [&frequencies, fs = kFilterParameter.fs](auto& filter, double corr = 0UZ, double offset = 0.) {
-            const auto groupDelay = (corr + static_cast<double>(countFilterCoefficients(filter)) - 1.0) / 2.0 / fs; // just a coarse estimate
-
-            auto normalisedPhase = calculateFrequencyResponse<PhaseDegrees>(frequencies, fs, filter);
-            std::transform(normalisedPhase.begin(), normalisedPhase.end(), frequencies.begin(), normalisedPhase.begin(),                                        //
-                [groupDelay, offset](auto phase, auto frequency) { return std::fmod(offset + phase + groupDelay * frequency * 360.0 + 180.0, 360.) - 180.0; }); // [-180°, 180°]
-            return normalisedPhase;
-        };
-
-        auto phaseChart        = gr::graphs::ImChart<130, 33, LogAxisTransform>({{0.1, kFilterParameter.fs}, {-.5, +.5}});
-        phaseChart.axis_name_x = "[Hz]";
-        phaseChart.axis_name_y = "IIR vs. FIR rel. non-linear phase response [°]";
-        expect(phaseChart.draw(frequencies, phaseResponse(iirFilter1, 72.5), std::format("Butterworth(N={})", countFilterCoefficients(iirFilter1))).has_value());
-        expect(phaseChart.draw(frequencies, phaseResponse(iirFilter2, 55.8), std::format("Bessel({})", countFilterCoefficients(iirFilter1))).has_value());
-        expect(phaseChart.draw(frequencies, phaseResponse(firFilter1, 0., -0.1), std::format("Kaiser({}) -0.1°", countFilterCoefficients(firFilter1))).has_value());
-        expect(phaseChart.draw(frequencies, phaseResponse(firFilter2, 0., -0.05), std::format("Hamming({}) -0.05°", countFilterCoefficients(firFilter2))).has_value());
-
-        expect(phaseChart.draw().has_value());
-    };
 
     tag("benchmarks") / "filter benchmarks"_test = []<typename T>(T) {
         using namespace benchmark;

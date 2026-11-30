@@ -13,7 +13,6 @@
 
 #include <gnuradio-4.0/Graph.hpp>
 #include <gnuradio-4.0/Scheduler.hpp>
-#include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/meta/UnitTestHelper.hpp>
 #include <gnuradio-4.0/testing/GraphTestBlocks.hpp>
 #include <gnuradio-4.0/testing/InitChecks.hpp>
@@ -82,36 +81,6 @@ std::vector<std::complex<T>> execRotator(const std::vector<std::complex<T>>& inp
     std::vector<std::complex<T>> output(input.size());
     std::ignore = rot.processBulk(std::span<const std::complex<T>>(input), std::span<std::complex<T>>(output));
     return output;
-}
-
-template<typename T>
-void plotTimeDomain(const std::vector<std::complex<T>>& dataIn, const std::vector<std::complex<T>>& dataOut, float fs, const std::string& label) {
-    std::vector<float> time(dataOut.size());
-    for (std::size_t i = 0UZ; i < dataOut.size(); i++) {
-        time[i] = static_cast<float>(i) / fs;
-    }
-
-    std::vector<float> inRe(dataOut.size());
-    std::vector<float> inIm(dataOut.size());
-    std::vector<float> outRe(dataOut.size());
-    std::vector<float> outIm(dataOut.size());
-    for (std::size_t i = 0UZ; i < dataOut.size(); i++) {
-        inRe[i]  = static_cast<float>(dataIn[i].real());
-        inIm[i]  = static_cast<float>(dataIn[i].imag());
-        outRe[i] = static_cast<float>(dataOut[i].real());
-        outIm[i] = static_cast<float>(dataOut[i].imag());
-    }
-
-    // quick chart
-    gr::graphs::ImChart<100, 15> chart({{0.0f, time.back()}, {-1.5f, +1.5f}});
-    chart.axis_name_x = "Time [s]";
-    chart.axis_name_y = "Amplitude [a.u.]";
-
-    boost::ut::expect(chart.draw(time, inRe, "Re(in)").has_value());
-    boost::ut::expect(chart.draw(time, inIm, "Im(in)").has_value());
-    boost::ut::expect(chart.draw(time, outRe, std::format("out: Re({})", label)).has_value());
-    boost::ut::expect(chart.draw(time, outIm, std::format("out: Im({})", label)).has_value());
-    boost::ut::expect(chart.draw().has_value());
 }
 
 } // end anonymous namespace
@@ -403,8 +372,7 @@ const boost::ut::suite<"basic math tests"> basicMath = [] {
 
     tag("visual") / "RotatorTest - DC->2 Hz shift"_test = [] {
         std::vector<std::complex<double>> input(nSamp, std::complex<double>(std::sqrt(2.0) / 2.0, std::sqrt(2.0) / 2.0));
-        auto                              output = execRotator(input, {{"frequency_shift", +2.f}, {"sample_rate", fs}});
-        plotTimeDomain(input, output, fs, "DC->+2 Hz");
+        std::ignore = execRotator(input, {{"frequency_shift", +2.f}, {"sample_rate", fs}});
     };
 
     tag("visual") / "RotatorTest - 0.5 Hz => shift +1.5 => 2 Hz"_test = [] {
@@ -414,8 +382,7 @@ const boost::ut::suite<"basic math tests"> basicMath = [] {
             double angle = 2.0 * std::numbers::pi * 0.5 * t; // 0.5 Hz
             input[i]     = {std::cos(angle), std::sin(angle)};
         }
-        auto output = execRotator(input, {{"frequency_shift", +1.5f}, {"sample_rate", fs}});
-        plotTimeDomain(input, output, fs, ".5->2 Hz");
+        std::ignore = execRotator(input, {{"frequency_shift", +1.5f}, {"sample_rate", fs}});
     };
 
     tag("visual") / "RotatorTest - 2 Hz => shift -1.5 => 0.5 Hz"_test = [] {
@@ -425,8 +392,7 @@ const boost::ut::suite<"basic math tests"> basicMath = [] {
             double angle = 2.0 * std::numbers::pi * 2.0 * t; // 2 Hz
             input[i]     = {std::cos(angle), std::sin(angle)};
         }
-        auto output = execRotator(input, {{"frequency_shift", -1.5f}, {"sample_rate", fs}});
-        plotTimeDomain(input, output, fs, "2->.5 Hz");
+        std::ignore = execRotator(input, {{"frequency_shift", -1.5f}, {"sample_rate", fs}});
     };
 };
 

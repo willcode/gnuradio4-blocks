@@ -9,7 +9,6 @@
 #include <span>
 #include <vector>
 
-#include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/algorithm/dataset/DataSetMath.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterTool.hpp>
 #include <gnuradio-4.0/algorithm/filter/SvdFilter.hpp>
@@ -445,66 +444,6 @@ const boost::ut::suite<"SVD edge cases"> svdEdgeCaseTests = [] {
     };
 };
 
-const boost::ut::suite<"mountain range visualisation"> mountainRangeTests = [] {
-    using namespace boost::ut;
-    using namespace gr::graphs;
-
-    "basic mountain range"_test = [] {
-        ImChart<180UZ, 30UZ> chart;
-
-        constexpr std::size_t            nPoints = 1000;
-        constexpr std::size_t            nTraces = 5;
-        std::vector<double>              xValues(nPoints);
-        std::vector<std::vector<double>> traces(nTraces);
-
-        for (std::size_t i = 0; i < nPoints; ++i) {
-            xValues[i] = static_cast<double>(i);
-        }
-        for (std::size_t t = 0; t < nTraces; ++t) {
-            traces[t].resize(nPoints);
-            double phase = static_cast<double>(t) * 0.5;
-            for (std::size_t i = 0; i < nPoints; ++i) {
-                traces[t][i] = std::sin(2.0 * std::numbers::pi_v<double> * static_cast<double>(i) / 200.0 + phase);
-            }
-        }
-
-        expect(chart.drawMountainRange(xValues, traces, "wave").has_value());
-        expect(chart.draw().has_value());
-    };
-
-    "mountain range with custom offsets"_test = [] {
-        ImChart<180UZ, 60UZ> chart;
-
-        constexpr std::size_t            nPoints     = 8000UZ;
-        constexpr std::size_t            nTraces     = 24UZ;
-        constexpr double                 sigma1      = 200.0;
-        constexpr double                 centre1Base = 0.25 * static_cast<double>(nPoints);
-        constexpr double                 centre2     = 0.75 * static_cast<double>(nPoints);
-        constexpr double                 sigma2Base  = 150.0;
-        std::vector<double>              xValues(nPoints);
-        std::vector<std::vector<double>> traces(nTraces);
-
-        for (std::size_t i = 0; i < nPoints; ++i) {
-            xValues[i] = static_cast<double>(i);
-        }
-        for (std::size_t t = 0; t < nTraces; ++t) {
-            traces[t].resize(nPoints);
-            double phase   = 5.0 * std::numbers::pi_v<double> * static_cast<double>(t) / static_cast<double>(nTraces);
-            double centre1 = centre1Base + sigma1 * std::sin(phase);
-            double sigma2  = sigma2Base * (2.0 + 0.5 * std::sin(phase));
-
-            for (std::size_t i = 0; i < nPoints; ++i) {
-                double x1    = static_cast<double>(i) - centre1;
-                double x2    = static_cast<double>(i) - centre2;
-                traces[t][i] = std::exp(-x1 * x1 / (2.0 * sigma1 * sigma1)) + std::exp(-x2 * x2 / (2.0 * sigma2 * sigma2));
-            }
-        }
-
-        expect(chart.drawMountainRange(xValues, traces, "peak", 1UZ, 1UZ, 0UZ).has_value());
-        expect(chart.draw().has_value());
-    };
-};
-
 namespace {
 void printStats(std::string_view label, double noisyRms, double lpRms, double svdRms) { std::println(stderr, "[{}] noisy={:.4f}, LP={:.4f} ({:.1f}%), SVD={:.4f} ({:.1f}%)", label, noisyRms, lpRms, 100.0 * (1.0 - lpRms / noisyRms), svdRms, 100.0 * (1.0 - svdRms / noisyRms)); }
 
@@ -523,15 +462,11 @@ auto computeRms(const std::vector<double>& filtered, const std::vector<double>& 
 
 const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
     if (std::getenv("ENABLE_VISUAL_TESTS") == nullptr) {
-        return; // chart demos over 640-sample records
+        return; // comparisons over 640-sample records
     }
     using namespace boost::ut;
-    using namespace gr::graphs;
     using namespace gr::algorithm::svd_filter;
     using namespace gr::filter;
-
-    constexpr std::size_t kChartWidth  = 180UZ;
-    constexpr std::size_t kChartHeight = 60UZ;
 
     "single sinusoid"_test = [] {
         constexpr std::size_t N       = 640UZ;
@@ -541,11 +476,10 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         std::mt19937                     gen(42);
         std::normal_distribution<double> noise(0.0, 0.5);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = std::sin(2.0 * std::numbers::pi_v<double> * fSignal * static_cast<double>(i));
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = std::sin(2.0 * std::numbers::pi_v<double> * fSignal * static_cast<double>(i));
+            noisy[i] = clean[i] + noise(gen);
         }
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
@@ -573,13 +507,6 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         printStats("sinusoid", noisyRms, lpRms, svdRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
     };
@@ -593,11 +520,10 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         std::mt19937                     gen(123);
         std::normal_distribution<double> noise(0.0, 0.4);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = std::sin(2.0 * std::numbers::pi_v<double> * f1 * static_cast<double>(i)) + 0.5 * std::sin(2.0 * std::numbers::pi_v<double> * f2 * static_cast<double>(i));
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = std::sin(2.0 * std::numbers::pi_v<double> * f1 * static_cast<double>(i)) + 0.5 * std::sin(2.0 * std::numbers::pi_v<double> * f2 * static_cast<double>(i));
+            noisy[i] = clean[i] + noise(gen);
         }
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
@@ -625,13 +551,6 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         printStats("multi-tone", noisyRms, lpRms, svdRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
     };
@@ -643,9 +562,8 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         std::mt19937                     gen(456);
         std::normal_distribution<double> noise(0.0, 0.3);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i]      = static_cast<double>(i);
             double t        = static_cast<double>(i) / static_cast<double>(N);
             double envelope = std::exp(-2.0 * t);
             clean[i]        = envelope * std::sin(2.0 * std::numbers::pi_v<double> * 4.0 * t);
@@ -677,13 +595,6 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         printStats("damped", noisyRms, lpRms, svdRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
     };
@@ -695,11 +606,10 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         std::mt19937                     gen(789);
         std::normal_distribution<double> noise(0.0, 0.4);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = 0.5 + 0.8 * static_cast<double>(i) / static_cast<double>(N);
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = 0.5 + 0.8 * static_cast<double>(i) / static_cast<double>(N);
+            noisy[i] = clean[i] + noise(gen);
         }
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
@@ -726,13 +636,6 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         double svdRms   = computeRms(svdFiltered, clean, skipStart, skipEnd, svdDelay);
 
         printStats("DC+ramp", noisyRms, lpRms, svdRms);
-
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
 
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
@@ -785,13 +688,6 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         printStats("Gaussian", noisyRms, maRms, svdRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(cleanDs.axis_values[0], noisySignal, "noisy").has_value());
-        expect(chart.draw(cleanDs.axis_values[0], maSignal, "MA").has_value());
-        expect(chart.draw(cleanDs.axis_values[0], svdFiltered, "SVD").has_value());
-        expect(chart.draw(cleanDs.axis_values[0], cleanSignal, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(maRms, noisyRms)) << "MA should reduce noise";
     };
@@ -804,11 +700,10 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         std::mt19937                     gen(999);
         std::normal_distribution<double> noise(0.0, 1.0);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i] = static_cast<double>(i);
-            clean[i]   = std::sin(2.0 * std::numbers::pi_v<double> * fSignal * static_cast<double>(i));
-            noisy[i]   = clean[i] + noise(gen);
+            clean[i] = std::sin(2.0 * std::numbers::pi_v<double> * fSignal * static_cast<double>(i));
+            noisy[i] = clean[i] + noise(gen);
         }
 
         constexpr FilterParameters firParams{.order = 2UZ, .fLow = fc, .attenuationDb = 40.0, .fs = 1.0};
@@ -836,13 +731,6 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
 
         printStats("high noise", noisyRms, lpRms, svdRms);
 
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
-
         expect(lt(svdRms, noisyRms)) << "SVD should reduce noise";
         expect(lt(lpRms, noisyRms)) << "LP should reduce noise";
     };
@@ -856,10 +744,9 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         std::mt19937                     gen(12345);
         std::normal_distribution<double> noise(0.0, 0.5);
 
-        std::vector<double> xValues(N), clean(N), noisy(N);
+        std::vector<double> clean(N), noisy(N);
         double              phase = 0.0;
         for (std::size_t i = 0UZ; i < N; ++i) {
-            xValues[i]  = static_cast<double>(i);
             double t    = static_cast<double>(i) / static_cast<double>(N);
             double t8   = std::pow(t, 2.0);
             double freq = fMin + (fMax - fMin) * t8;
@@ -892,13 +779,6 @@ const boost::ut::suite<"SVD denoising comparison"> visualDemoTests = [] {
         double svdRms   = computeRms(svdFiltered, clean, skipStart, skipEnd, svdDelay);
 
         printStats("chirp", noisyRms, lpRms, svdRms);
-
-        ImChart<kChartWidth, kChartHeight> chart;
-        expect(chart.draw(xValues, noisy, "noisy").has_value());
-        expect(chart.draw(xValues, lpFiltered, "LP").has_value());
-        expect(chart.draw(xValues, svdFiltered, "SVD").has_value());
-        expect(chart.draw(xValues, clean, "clean").has_value());
-        expect(chart.draw().has_value());
 
         expect(lt(svdRms, lpRms)) << "SVD should outperform LP on wideband signals";
     };
@@ -965,27 +845,24 @@ const boost::ut::suite<"SVD streaming steady state"> svdSteadyStateTests = [] {
 
 const boost::ut::suite<"visual spectrum analysis"> ssaVisualisationTests = [] {
     if (std::getenv("ENABLE_VISUAL_TESTS") == nullptr) {
-        return; // SSA decomposition chart over a 1000-sample record
+        return; // SSA decomposition of a 1000-sample record
     }
     using namespace boost::ut;
-    using namespace gr::graphs;
     using namespace gr::algorithm::svd_filter;
 
     "SSA decomposition"_test = [] {
-        constexpr std::size_t N           = 1000UZ;
-        constexpr std::size_t L           = N / 10UZ; // window size < N/2
-        constexpr std::size_t nComponents = 5UZ;
-        constexpr double      twoPi       = 2.0 * std::numbers::pi_v<double>;
+        constexpr std::size_t N     = 1000UZ;
+        constexpr std::size_t L     = N / 10UZ; // window size < N/2
+        constexpr double      twoPi = 2.0 * std::numbers::pi_v<double>;
 
         // generate synthetic signal: parabola + sine + cosine + noise
         std::mt19937                     gen(42);
         std::normal_distribution<double> noiseDist(0.0, 0.05);
 
-        std::vector<double> xValues(N), signal(N);
+        std::vector<double> signal(N);
         for (std::size_t i = 0UZ; i < N; ++i) {
             const double t     = static_cast<double>(i) / static_cast<double>(N);
             const double phase = twoPi * 10.0 * t;
-            xValues[i]         = static_cast<double>(i);
             signal[i]          = 4.0 * std::pow(t - 0.5, 2) + 0.30 * std::sin(phase) + 0.15 * std::cos(2.0 * phase) + noiseDist(gen);
         }
 
@@ -998,8 +875,6 @@ const boost::ut::suite<"visual spectrum analysis"> ssaVisualisationTests = [] {
         auto               status = gr::math::gesvd(U, S, V, H);
         expect(status == gr::math::svd::Status::Success || status == gr::math::svd::Status::EarlyReturn);
 
-        const std::size_t nSV = std::min({nComponents, S.size(), nRows, nCols});
-
         // SSA Step 3 & 4: Reconstruction via diagonal averaging
         // for component i: X_i = s_i · u_i · v_i^T, then average anti-diagonals
         auto reconstructComponent = [&](std::size_t i) -> std::vector<double> {
@@ -1011,32 +886,6 @@ const boost::ut::suite<"visual spectrum analysis"> ssaVisualisationTests = [] {
             }
             return gr::math::hankelAverage(Xi).value();
         };
-
-        std::vector<std::vector<double>> components(nSV);
-        std::ranges::generate(components, [&, i = 0UZ]() mutable { return reconstructComponent(i++); });
-
-        // singular values for chart
-        std::vector<double> svIndices(S.size()), svValues(S.size());
-        for (std::size_t i = 0UZ; i < S.size(); ++i) {
-            svIndices[i] = static_cast<double>(i + 1UZ);
-            svValues[i]  = S[i];
-        }
-
-        // Plot 1: Reconstructed SSA components
-
-        ImChart<180UZ, 40UZ> chart({{0.0, static_cast<double>(N)}, {-0.2, 1.2}});
-        expect(chart.draw(xValues, signal, "F").has_value());
-        for (std::size_t i = 0UZ; i < nSV; ++i) {
-            expect(chart.draw(xValues, components[i], "F" + std::to_string(i)).has_value());
-        }
-        expect(chart.draw().has_value());
-
-        // Plot 2: Singular values (log Y-axis)
-
-        ImChart<180UZ, 15UZ, LinearAxisTransform, LogAxisTransform> chartS( // s
-            {{-1.0, static_cast<double>(std::min(2 * nComponents, S.size())) + 0.0}, {0.5, 200.0}});
-        expect(chartS.draw<Style::Marker>(svIndices, svValues, "S").has_value());
-        expect(chartS.draw().has_value());
 
         // sanity checks
         expect(gt(S[0], S[1])) << "singular values should be descending";

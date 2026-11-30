@@ -9,7 +9,6 @@
 #include <string>
 #include <vector>
 
-#include <gnuradio-4.0/algorithm/ImChart.hpp>
 #include <gnuradio-4.0/filter/FrequencyEstimator.hpp>
 #include <gnuradio-4.0/testing/InitChecks.hpp>
 
@@ -615,43 +614,7 @@ const boost::ut::suite<"IQDemodulator"> iqDemodulatorTests = [] {
         const float phaseMean   = phaseSum / static_cast<float>(count);
         const float freqErrMean = freqErrSum / static_cast<float>(count);
 
-        // prepare time and reference vectors for plotting
-        std::vector<float> timeMs(numChunks);
-        std::vector<float> ampMeasured(numChunks), ampExpected(numChunks);
-        std::vector<float> phaseMeasured(numChunks), phaseExpected(numChunks);
-        std::vector<float> freqMeasured(numChunks), freqReference(numChunks);
-
-        for (std::size_t i = 0; i < numChunks; ++i) {
-            timeMs[i]        = static_cast<float>(i * chunkSize) / fs * 1e3f; // time in ms
-            ampMeasured[i]   = ampOut[i];
-            ampExpected[i]   = ampRatio;
-            phaseMeasured[i] = phaseOut[i];
-            phaseExpected[i] = phaseShift;
-            freqMeasured[i]  = freqOut[i] / 1e6f;  // MHz
-            freqReference[i] = trueFreq[i] / 1e6f; // MHz
-        }
-
         std::println("\n=== IQDemodulator Frequency Sweep Statistics (0.1-5 MHz, 62.5 MHz fs) derivative_method: {} ===", demod.settings.derivative_method);
-        // plots
-        {
-            auto chart = gr::graphs::ImChart<130UZ, 16UZ>({{0., timeMs.back()}, {0., 5.5}});
-            expect(chart.draw(timeMs, freqMeasured, "f_meas").has_value());
-            expect(chart.draw(timeMs, freqReference, "f_ref [MHz]").has_value());
-            expect(chart.draw().has_value());
-        }
-        {
-            auto chart = gr::graphs::ImChart<130UZ, 16UZ>({{0., timeMs.back()}, {static_cast<double>(ampMin) * 0.95, static_cast<double>(ampMax) * 1.05}});
-            expect(chart.draw(timeMs, ampMeasured, "A_meas").has_value());
-            expect(chart.draw(timeMs, ampExpected, "A_ref").has_value());
-            expect(chart.draw().has_value());
-        }
-
-        {
-            auto chart = gr::graphs::ImChart<130UZ, 16UZ>({{0., timeMs.back()}, {static_cast<double>(phaseMin) * 0.95, static_cast<double>(phaseMax) * 1.05}});
-            expect(chart.draw(timeMs, phaseMeasured, "meas").has_value());
-            expect(chart.draw(timeMs, phaseExpected, "phase-ref [rad]").has_value());
-            expect(chart.draw().has_value());
-        }
 
         // print statistics
         std::println("Amplitude:  mean={:.4f}, min={:.4f}, max={:.4f}, expected={:.4f}", ampMean, ampMin, ampMax, ampRatio);
