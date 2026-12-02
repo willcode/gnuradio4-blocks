@@ -2,7 +2,9 @@
 #define GNURADIO_ROTATOR_HPP
 
 #include <cassert>
+#include <cmath>
 #include <complex>
+#include <format>
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
@@ -28,6 +30,7 @@ A host sets the relative `frequency_shift` in Hz for a given 'sample_rate' in Hz
 '1' by default), and reads the rotation in force as the status value `phase_increment` in radians per sample.
 Setting `initial_phase` restarts the rotation at that phase; a change of `frequency_shift` or `sample_rate` keeps the
 running phase.
+The block refuses a `frequency_shift` or `initial_phase` that is not finite under its own key.
 A `gr:frequency` key on a passing tag is retuned by the same shift, so it keeps describing the center of the stream it
 is attached to.
  )"">;
@@ -54,6 +57,17 @@ is attached to.
     gr::signal::LanePhasor<value_type, 1024UZ> _phasor;
 
     GR_MAKE_REFLECTABLE(Rotator, in, out, settings, status);
+
+    // a rotation by a value that is not finite turns every output sample into a NaN
+    std::optional<gr::Refused> checkSettings(const Settings& s) const {
+        if (!std::isfinite(s.frequency_shift.value)) {
+            return gr::Refused(s.frequency_shift, std::format("not finite: {}", s.frequency_shift.value));
+        }
+        if (!std::isfinite(s.initial_phase.value)) {
+            return gr::Refused(s.initial_phase, std::format("not finite: {}", s.initial_phase.value));
+        }
+        return std::nullopt;
+    }
 
     void applySettings(const Settings& s) {
         status.phase_increment = value_type(2) * static_cast<value_type>(std::numbers::pi_v<float> * s.frequency_shift / s.sample_rate);

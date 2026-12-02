@@ -3,6 +3,7 @@
 #include <cmath>
 #include <complex>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <string>
@@ -296,6 +297,31 @@ const boost::ut::suite<"basic math tests"> basicMath = [] {
 
         restartAt(0.75); // differs from the zero the block holds
         restartAt(0.0);  // differs from 0.75, so it restarts again, at the value the block started from
+    };
+
+    "Rotator - a shift or phase that is not finite is refused under its own key"_test = [] {
+        using T                 = std::complex<double>;
+        constexpr double kInf   = std::numeric_limits<double>::infinity();
+        constexpr double kNaN   = std::numeric_limits<double>::quiet_NaN();
+        const auto       reason = [](const gr::settings::Rejected& rejected, std::string_view key) {
+            const auto found = std::ranges::find_if(rejected, [key](const gr::settings::Rejection& rejection) { return rejection.key == key; });
+            return found == rejected.end() ? std::string{} : found->reason;
+        };
+        const auto setupRefusal = [&reason](gr::property_map settings, std::string_view key) {
+            Rotator<T> rot(std::move(settings));
+            const auto setup = rot.check({});
+            return setup.has_value() ? std::string{} : reason(setup.error(), key);
+        };
+
+        expect(eq(setupRefusal({{"initial_phase", kInf}}, "initial_phase"), std::string("not finite: inf")));
+        expect(eq(setupRefusal({{"initial_phase", kNaN}}, "initial_phase"), std::string("not finite: nan")));
+        expect(eq(setupRefusal({{"frequency_shift", -std::numeric_limits<float>::infinity()}}, "frequency_shift"), std::string("not finite: -inf")));
+
+        Rotator<T> rot({{"frequency_shift", 10.f}, {"sample_rate", 1000.f}});
+        expect(fatal(rot.check({}).has_value()));
+        const double held = rot.status.phase_increment.value;
+        expect(eq(reason(gr::testing::setAndApply(rot, {{"frequency_shift", std::numeric_limits<float>::quiet_NaN()}}), "frequency_shift"), std::string("not finite: nan"))) << "a set refuses it too";
+        expect(eq(rot.status.phase_increment.value, held)) << "and the block keeps the rotation it had";
     };
 
     "Rotator - phase is continuous across a frequency change mid-stream"_test = [] {
