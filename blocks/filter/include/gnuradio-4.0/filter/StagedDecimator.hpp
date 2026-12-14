@@ -8,18 +8,16 @@
 #include <cstdint>
 #include <format>
 #include <limits>
-#include <optional>
 #include <print>
 #include <span>
 #include <utility>
-#include <vector>
 
 #include <gnuradio-4.0/Block.hpp>
 #include <gnuradio-4.0/BlockRegistry.hpp>
 #include <gnuradio-4.0/Port.hpp>
 #include <gnuradio-4.0/annotated.hpp>
 
-#include <gnuradio-4.0/algorithm/filter/HalfbandCascade.hpp>
+#include <gnuradio-4.0/algorithm/filter/DecimatorLadder.hpp>
 #include <gnuradio-4.0/algorithm/filter/PolyphaseResampler.hpp>
 
 #include <gnuradio-4.0/filter/TagDelay.hpp>
@@ -74,20 +72,15 @@ is still placed in one stage, with a warning.
 
     GR_MAKE_REFLECTABLE(StagedDecimator, in, out, settings);
 
-    static constexpr bool kHalfbandKernel = std::same_as<T, std::complex<float>>;
-
-    gr::filter::StagedDecimatorDesign              _design;
-    std::optional<gr::filter::HalfbandCascade>     _cascade;
-    std::vector<gr::filter::PolyphaseResampler<T>> _tail;
-    std::uint64_t                                  _decimation = 1ULL;
-    std::uint64_t                                  _inOrigin   = 0ULL;
-    std::uint64_t                                  _outOrigin  = 0ULL;
-    std::uint64_t                                  _twiceDelay = 0ULL; /// the path's delay in half input samples, which the tags move by
-    bool                                           _live       = false;
-    bool                                           _reorigin   = false;
-    std::vector<T>                                 _front;
-    std::vector<T>                                 _back;
-    detail::TagDelayLine                           _tags;
+    gr::filter::StagedDecimatorDesign _design;
+    gr::filter::DecimatorLadder<T>    _ladder;
+    std::uint64_t                     _decimation = 1ULL;
+    std::uint64_t                     _inOrigin   = 0ULL;
+    std::uint64_t                     _outOrigin  = 0ULL;
+    std::uint64_t                     _twiceDelay = 0ULL; /// the path's delay in half input samples, which the tags move by
+    bool                              _live       = false;
+    bool                              _reorigin   = false;
+    detail::TagDelayLine              _tags;
 
     // a ladder takes tens of milliseconds to design, so the apply hook designs once and fails one no ladder meets
     void applySettings(const Settings& s) {
@@ -142,43 +135,10 @@ is still placed in one stage, with a warning.
             std::println(stderr, "gr::blocks::filter::StagedDecimator: a decimation of {} leaves an odd factor of {} above max_odd_factor ({}) — placed anyway, in one long closing stage", settings.decimation.value, _design.oversizedOddFactor, settings.max_odd_factor.value);
         }
 
-        _cascade.reset();
-        _tail.clear();
-
-        if constexpr (kHalfbandKernel) {
-            std::vector<std::vector<float>> halvings;
-            for (const gr::filter::DecimatorStage& stage : _design.stages) {
-                if (stage.halfband) {
-                    halvings.push_back(stage.taps);
-                }
-            }
-            if (!halvings.empty()) {
-                _cascade.emplace(std::span<const std::vector<float>>(halvings));
-                _cascade->primeWithSilence();
-            }
-        }
-
-        for (const gr::filter::DecimatorStage& stage : _design.stages) {
-            if (kHalfbandKernel && stage.halfband) {
-                continue;
-            }
-            _tail.emplace_back(1UZ, stage.decimation, std::span<const float>(stage.taps));
-        }
-
-        std::uint64_t delay = _design.groupDelaySamples;
-        if constexpr (kHalfbandKernel) {
-            for (const gr::filter::DecimatorStage& stage : _design.stages) {
-                if (stage.halfband) {
-                    delay -= stage.stride; // the cascade samples a halving's output one sample of its input rate early
-                }
-            }
-        }
-
+        _ladder     = gr::filter::DecimatorLadder<T>(_design);
         _decimation = settings.decimation;
-        _twiceDelay = 2ULL * delay;
+        _twiceDelay = 2ULL * _ladder.groupDelaySamples();
         _live       = true;
-        _front.clear();
-        _back.clear();
 
         this->input_chunk_size  = static_cast<gr::Size_t>(settings.decimation);
         this->output_chunk_size = 1U;
@@ -263,32 +223,9 @@ is still placed in one stage, with a warning.
     }
 
     [[nodiscard]] work::Status processBulk(std::span<const T> input, std::span<T> output) {
-        std::span<const T> stream = input;
-
-        if constexpr (kHalfbandKernel) {
-            if (_cascade) {
-                _front.clear();
-                _cascade->push(input, _front);
-                stream = std::span<const T>(_front);
-            }
+        if (const std::size_t made = _ladder.process(input, output); made != output.size()) {
+            throw gr::exception(std::format("{} input samples yield {} outputs, not the {} reserved", input.size(), made, output.size()));
         }
-
-        for (std::size_t i = 0UZ; i < _tail.size(); ++i) {
-            const std::size_t made = _tail[i].outputsFor(stream.size());
-            if (i + 1UZ == _tail.size() && made == output.size()) {
-                std::ignore = _tail[i].process(stream, output);
-                return work::Status::OK;
-            }
-            _back.resize(made);
-            std::ignore = _tail[i].process(stream, std::span<T>(_back));
-            _front.swap(_back);
-            stream = std::span<const T>(_front);
-        }
-
-        if (stream.size() != output.size()) {
-            throw gr::exception(std::format("{} input samples yield {} outputs, not the {} reserved", input.size(), stream.size(), output.size()));
-        }
-        std::ranges::copy(stream, output.begin());
         return work::Status::OK;
     }
 };

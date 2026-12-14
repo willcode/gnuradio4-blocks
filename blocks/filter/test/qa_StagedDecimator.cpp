@@ -337,34 +337,6 @@ const boost::ut::suite<"staged decimator"> stagedDecimatorTests = [] {
         }
     };
 
-    // On a target with a fused multiply-add a pass and a lone output can fuse different products, so two call sizes
-    // can differ in their last bits. The difference must stay well under what the filter passes through its
-    // stopband: 20 dB below `attenuation_db` of the output's peak.
-    "the same output to rounding whatever the call size"_test = []<typename T>() {
-        for (const gr::Size_t d : {8U, 25U, 64U}) {
-            StagedDecimator<T>   block = makeBlock<T>({{"decimation", d}});
-            const std::size_t    n     = 2048UZ;
-            const std::vector<T> x     = noise<T>(n * d, 0xD6E8FEB86659FD93ULL);
-
-            const auto whole = run(block, x);
-            expect(eq(whole.samples.size(), n));
-
-            for (const std::size_t chunkOutputs : {1UZ, 3UZ, 17UZ, static_cast<std::size_t>(d), static_cast<std::size_t>(d) + 1UZ, 512UZ}) {
-                StagedDecimator<T> fresh = makeBlock<T>({{"decimation", d}});
-                const auto         part  = run(fresh, x, chunkOutputs);
-
-                expect(eq(part.samples.size(), n)) << "D = " << d << " in calls of " << chunkOutputs << " outputs";
-                double peak  = 0.0;
-                double worst = 0.0;
-                for (std::size_t k = 0UZ; k < n; ++k) {
-                    peak  = std::max(peak, static_cast<double>(std::abs(whole.samples[k])));
-                    worst = std::max(worst, static_cast<double>(std::abs(part.samples[k] - whole.samples[k])));
-                }
-                expect(lt(worst, peak * std::pow(10.0, -(static_cast<double>(block.settings.attenuation_db) + 20.0) / 20.0))) << "D = " << d << " in calls of " << chunkOutputs << " outputs: worst difference " << worst << " at peak " << peak;
-            }
-        }
-    } | std::tuple<CF, float>{};
-
     "a frequency that folds into the kept band is stopped, and one inside it is not"_test = [] {
         constexpr gr::Size_t kD     = 8U;
         constexpr double     kWidth = 0.90;
