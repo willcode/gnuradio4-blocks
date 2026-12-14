@@ -2,11 +2,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <span>
+#include <tuple>
+#include <type_traits>
 #include <vector>
 
+#include <gnuradio-4.0/algorithm/filter/DecimatorLadder.hpp>
 #include <gnuradio-4.0/algorithm/filter/HalfbandCascade.hpp>
 #include <gnuradio-4.0/algorithm/filter/PolyphaseResampler.hpp>
 
@@ -122,6 +127,28 @@ constexpr Row kWidth80[] = {
 /// The rows above `D = 50` are a length search over thousands of candidates apiece, and the
 /// single-stage arm of `D = 512` at `width = 0.90` searches out to 13729 taps, so it is gated.
 [[nodiscard]] bool longRun() { return std::getenv("ENABLE_LONG_TESTS") != nullptr; }
+
+/// @brief Uniform noise in [-1, 1), the same numbers on every platform.
+template<typename T>
+[[nodiscard]] std::vector<T> noise(std::size_t n) {
+    std::uint64_t state = 0x9E3779B97F4A7C15ULL;
+    const auto    next  = [&state] {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return static_cast<float>(static_cast<double>(state >> 11) / 9007199254740992.0 * 2.0 - 1.0);
+    };
+    std::vector<T> out(n);
+    for (T& v : out) {
+        if constexpr (std::is_same_v<T, float>) {
+            v = next();
+        } else {
+            const float re = next();
+            v              = T{re, next()};
+        }
+    }
+    return out;
+}
 
 } // namespace
 
@@ -331,6 +358,40 @@ const boost::ut::suite<"StagedDecimator planner"> _stagedDecimator = [] {
             }
         }
     };
+
+    // A call may end anywhere: inside a stage's decimation, short of any output, or past several. The stream cut that
+    // way matches the stream of one call. With a fused multiply-add a polyphase stage may differ in its last bits
+    // between two cuts, and the case holds the difference 20 dB below the stopband.
+    "the ladder's output does not depend on where a host cuts its calls"_test = []<typename T>() {
+        constexpr std::size_t kCuts[] = {1UZ, 2UZ, 5UZ, 23UZ, 24UZ, 25UZ, 47UZ, 100UZ, 389UZ};
+
+        const StagedDecimatorDesign design = designStagedDecimator(24UZ, 0.80).value(); // three halvings and a stage of 3
+        const std::vector<T>        x      = noise<T>(24UZ * 600UZ + 7UZ);
+
+        DecimatorLadder<T> whole(design);
+        std::vector<T>     y(whole.maxOutputsFor(x.size()));
+        y.resize(whole.process(std::span<const T>(x), std::span<T>(y)));
+        expect(ge(y.size(), x.size() / 24UZ)) << "every whole decimation's output";
+
+        DecimatorLadder<T> cut(design);
+        std::vector<T>     z;
+        for (std::size_t at = 0UZ, i = 0UZ; at < x.size(); ++i) {
+            const std::size_t n = std::min(kCuts[i % std::size(kCuts)], x.size() - at);
+            std::vector<T>    part(cut.maxOutputsFor(n));
+            part.resize(cut.process(std::span<const T>(x).subspan(at, n), std::span<T>(part)));
+            z.insert(z.end(), part.begin(), part.end());
+            at += n;
+        }
+
+        expect(fatal(eq(z.size(), y.size()))) << "as many outputs, cut or whole";
+        double peak  = 0.0;
+        double worst = 0.0;
+        for (std::size_t k = 0UZ; k < y.size(); ++k) {
+            peak  = std::max(peak, static_cast<double>(std::abs(y[k])));
+            worst = std::max(worst, static_cast<double>(std::abs(z[k] - y[k])));
+        }
+        expect(lt(worst, peak * std::pow(10.0, -(85.0 + 20.0) / 20.0))) << "worst difference " << worst << " at peak " << peak;
+    } | std::tuple<std::complex<float>, float>{};
 
     "degenerate parameters"_test = [] {
         expect(!designStagedDecimator(0UZ, 0.90).has_value());
