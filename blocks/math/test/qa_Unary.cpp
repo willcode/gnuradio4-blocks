@@ -345,6 +345,14 @@ const boost::ut::suite<"Unary complex span loops"> unaryComplexSpans = [] {
         }
         expect(eq(mismatches, 0UZ));
     };
+
+    "an Angle scale and offset apply to the angle"_test = [] {
+        Angle<CF> block({{"scale", 2.f}, {"offset", 0.5f}});
+        applySettings(block);
+        const std::vector<CF>    input{{3.f, 4.f}, {0.f, 0.f}};
+        const std::vector<float> output = spanPath(block, std::span<const CF>(input), input.size());
+        expect(approx(output[0], 2.f * std::atan2(4.f, 3.f) + 0.5f, 1e-6f) && eq(output[1], 0.5f));
+    };
 };
 
 namespace {
