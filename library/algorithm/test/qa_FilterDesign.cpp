@@ -434,6 +434,16 @@ const boost::ut::suite<"FIR lowpass design"> filterDesignTests = [] {
         expect(eq(nulled.rippleDb(), -gr::math::kDbFloor)) << "a band that reaches a null spans unity down to the floor";
     };
 
+    "scanBand reads an edge on the grid by the cosine sum when the band holds no grid point"_test = [] {
+        // 0.5 lies on every grid; a band from 0.5 down to 0.4 holds no grid point
+        const std::vector<float> taps      = kaiserLowpass(87, 0.125, 60.0);
+        const BandLevels         band      = scanBand(taps, 0.5, 0.4).value();
+        const double             atNyquist = std::abs(amplitudeAt(taps, 0.5));
+        const double             atBottom  = std::abs(amplitudeAt(taps, 0.4));
+        expect(eq(band.minMag, std::min(atNyquist, atBottom)));
+        expect(eq(band.maxMag, std::max(atNyquist, atBottom)));
+    };
+
     "a fixed-shape window's length buys transition width, not attenuation"_test = [] {
         using gr::algorithm::window::Type;
         // The attenuation is a property of the window; only the length is free. At the length the
