@@ -1,0 +1,96 @@
+# gr::recipes::PskModulate, M-ary PSK modulation of a byte stream.
+#
+# The input is one byte per item. The output is complex baseband at samples_per_symbol samples per symbol, each symbol
+# a root-raised-cosine pulse of unit energy. The chain is bit regrouping, the constellation encoder and the pulse
+# shaper. The regrouping takes each byte apart most significant bit first into symbols of log2(arity) bits. The encoder
+# maps each symbol to its Gray-labeled point on the unit circle. The shaper interpolates the points through the pulse.
+#
+# The recipe derives one value. The expression language has no logarithm. The bit count is therefore a sum of steps,
+# each 1 from the power of two it passes:
+#
+#   bits per symbol = log2(arity) = clamp(arity - 1, 0, 1) + clamp(arity - 3, 0, 1) + ... + clamp(arity - 255, 0, 1)
+#
+# The sum is exact for every power of two from 2 to 256. The encoder refuses an arity that is not a power of two.
+#
+# The defaults are the encoder's `qpsk`: four points at pi/4 from the axes, label_xor 3. Arity 2 with phase_offset 0
+# and label_xor 1 is the encoder's `bpsk`, and arity 8 with phase_offset 0 and label_xor 0 its `psk8`. A receiver
+# decides with the same three values.
+#
+# `differential` codes each symbol as a turn of the previous point by a multiple of 2*pi/arity. A receiver that
+# recovers the carrier only up to such a turn then still recovers the data. DbpskDemod receives the differential
+# BPSK of arity 2, phase_offset 0 and label_xor 1 without a carrier loop, and its sign is the data bit. A coherent
+# receiver ends in ConstellationDecoder with `differential` set.
+#
+# The pulse delays the signal by ceil(span*samples_per_symbol/2) samples. The shaper makes no output past its last
+# input. The pulses of the last `span` symbols are therefore cut short. Append padding bytes that hold at least `span`
+# symbols, ceil(span*log2(arity)/8) bytes, to send the last data symbols whole. `excess_bw` is the `rolloff` of the
+# receive recipes, and a matched receiver uses the same value.
+#
+# A `sample_rate` tag on the byte input leaves at the byte rate times `samples_per_symbol`. That is low by
+# 8/log2(arity) against the true output rate. Set the output rate downstream.
+definition_metadata:
+  block_type: gr::recipes::PskModulate
+  plugin_name: GrRecipes
+  plugin_author: gnuradio4 recipes
+  plugin_license: MIT
+  plugin_version: "2026-10-20"
+blocks:
+  - id: SUBGRAPH
+    parameters:
+      name: psk_modulate
+    exported_parameters:
+      - name: samples_per_symbol
+        type: uint32
+        default: !!uint32 4
+        doc: "output samples per symbol, at least 2"
+      - name: excess_bw
+        type: float32
+        default: !!float32 0.35
+        doc: "root-raised-cosine excess bandwidth, from 0 to 1"
+      - name: span
+        type: uint32
+        default: !!uint32 11
+        doc: "pulse length in symbols"
+      - name: arity
+        type: uint32
+        default: !!uint32 4
+        doc: "number of points M, a power of two up to 256"
+      - name: phase_offset
+        type: float32
+        default: !!float32 0.7853982
+        doc: "angle of the point labeled label_xor, in radians"
+      - name: label_xor
+        type: uint32
+        default: !!uint32 3
+        doc: "value added by exclusive or to each Gray label"
+      - name: differential
+        type: bool
+        default: !!bool false
+        doc: "code each symbol as a turn of the previous point"
+    graph:
+      blocks:
+        - id: "gr::blocks::math::RepackBits"
+          parameters:
+            name: symbols
+            bits_in: !!uint32 8
+            bits_out: "=clamp(arity - 1, 0, 1) + clamp(arity - 3, 0, 1) + clamp(arity - 7, 0, 1) + clamp(arity - 15, 0, 1) + clamp(arity - 31, 0, 1) + clamp(arity - 63, 0, 1) + clamp(arity - 127, 0, 1) + clamp(arity - 255, 0, 1)"
+        - id: "gr::blocks::digital::ConstellationEncoder<float32>"
+          parameters:
+            name: mapper
+            constellation: "psk"
+            arity: "=arity"
+            phase_offset: "=phase_offset"
+            label_xor: "=label_xor"
+            differential: "=differential"
+        - id: "gr::blocks::filter::PulseShaper<complex<float32>>"
+          parameters:
+            name: shaper
+            samples_per_symbol: "=samples_per_symbol"
+            excess_bw: "=excess_bw"
+            span: "=span"
+      connections:
+        - [symbols, 0, mapper, 0]
+        - [mapper, 0, shaper, 0]
+      exported_ports:
+        - [symbols, INPUT, in, in]
+        - [shaper, OUTPUT, out, out]

@@ -19,10 +19,14 @@ install(
         KissServe.yaml
         KissStreamDecode.yaml
         NbfmDemod.yaml
+        NbfmTransmit.yaml
         OfdmDemodulator.yaml
         OfdmModulator.yaml
+        PskModulate.yaml
+        QamModulate.yaml
         SampleClockOffset.yaml
         WbfmMonoDemod.yaml
+        WbfmTransmit.yaml
   DESTINATION "${CMAKE_INSTALL_DATADIR}/gnuradio-4.0/recipes")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include/gnuradio-4.0/recipes")
   install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/gnuradio-4.0/recipes"

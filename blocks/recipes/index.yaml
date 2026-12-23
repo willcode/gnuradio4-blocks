@@ -66,6 +66,10 @@ assets:
     created: "2026-08-28-00:00:00"
     modified: "2026-09-30-00:00:00"
     block_type: gr::recipes::NbfmDemod
+  - file: NbfmTransmit.yaml
+    created: "2026-10-20-00:00:00"
+    modified: "2026-10-20-00:00:00"
+    block_type: gr::recipes::NbfmTransmit
   - file: OfdmDemodulator.yaml
     created: "2026-09-02-00:00:00"
     modified: "2026-09-30-00:00:00"
@@ -74,6 +78,14 @@ assets:
     created: "2026-09-02-00:00:00"
     modified: "2026-09-30-00:00:00"
     block_type: gr::recipes::OfdmModulator
+  - file: PskModulate.yaml
+    created: "2026-10-20-00:00:00"
+    modified: "2026-10-20-00:00:00"
+    block_type: gr::recipes::PskModulate
+  - file: QamModulate.yaml
+    created: "2026-10-20-00:00:00"
+    modified: "2026-10-20-00:00:00"
+    block_type: gr::recipes::QamModulate
   - file: SampleClockOffset.yaml
     created: "2026-08-31-00:00:00"
     modified: "2026-09-30-00:00:00"
@@ -82,3 +94,7 @@ assets:
     created: "2026-09-02-00:00:00"
     modified: "2026-09-30-00:00:00"
     block_type: gr::recipes::WbfmMonoDemod
+  - file: WbfmTransmit.yaml
+    created: "2026-10-20-00:00:00"
+    modified: "2026-10-20-00:00:00"
+    block_type: gr::recipes::WbfmTransmit

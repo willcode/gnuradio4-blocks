@@ -1,0 +1,88 @@
+# gr::recipes::WbfmTransmit, mono broadcast FM from audio to a wideband baseband. It is the transmit side of
+# WbfmMonoDemod.
+#
+# This recipe serves one service, as WbfmMonoDemod does. The numbers the service defines are therefore defaults. They
+# are 75 kHz deviation, a 75 us pre-emphasis and 48 kHz audio. The 75 us pre-emphasis holds in the Americas and South
+# Korea, and 50 us holds elsewhere. `sample_rate` alone is the user's own fact and is required.
+#
+# The input is mono float audio at audio_rate. An input of 1.0 swings the carrier by `deviation`. The output is
+# complex baseband at sample_rate with the carrier at 0 Hz. Carson's rule puts mono broadcast FM in 2*(75+15) =
+# 180 kHz. Pick sample_rate above that. 240 kHz is the usual choice, and WbfmMonoDemod takes it as its channel rate.
+#
+# The chain is the resampler, pre-emphasis and the modulator, as GNU Radio 3's wfm_tx runs it. The resampler takes
+# the audio to sample_rate. Pre-emphasis and the modulator run at sample_rate. At 48 kHz the 75 kHz deviation is
+# above the audio rate's Nyquist frequency, and the modulator needs the output rate. `tau` = 0 bypasses pre-emphasis.
+#
+# At sample_rate the pre-emphasis follows the analog 75 us curve. At 240 kHz it lies within 0.05 dB of that curve to
+# 10 kHz and 0.11 dB to 15 kHz. WbfmMonoDemod de-emphasizes at the audio rate, and its section is warped there. A tone
+# therefore comes back through WbfmMonoDemod at 48 kHz 1.23 dB low at 10 kHz and 3.45 dB low at 15 kHz. The deficit
+# is the receiver's warp. A receiver whose de-emphasis follows the analog curve hears the tone at its own level
+# within the 0.11 dB above.
+#
+# The recipe derives these values.
+#
+#   resampler interpolation = sample_rate, decimation = audio_rate
+#   modulator sensitivity   = 2*pi*deviation / sample_rate, in radians per sample at an input of 1.0
+#
+# The resampler takes whole numbers, and a fractional rate loses its fraction. It reduces sample_rate/audio_rate by
+# their greatest common divisor and passes the audio up to 0.8 of audio_rate/2 within 0.1 dB. The filter grows with
+# the larger reduced term at about 36 taps per unit, and the resampler refuses a ratio whose filter needs more than
+# 65536 taps. The recipe therefore reaches the rates whose reduced ratio has a larger term of 1812 or less.
+# 48 kHz to 240 kHz reduces to 5/1 and costs 183 taps. 44.1 kHz to 240 kHz reduces to 800/147 and costs 28921 taps.
+# 44.1 kHz to 2.4 MHz reduces to 8000/147 and is refused, with the ratio in the error. Resample such audio to 48 kHz
+# first, which makes 2.4 MHz a 50/1 ratio, or pick a sample_rate that is a small multiple of audio_rate, such as
+# 2.205 MHz for 44.1 kHz.
+#
+# A change of sample_rate or audio_rate redesigns the resampler before the next sample. A design of a ratio not yet
+# built takes up to seconds, 5.6 s at 800/147, and the stream waits for it.
+#
+# Pre-emphasis raises the audio above its corner 1/(2*pi*tau), 2122 Hz at 75 us. A full-scale tone above the corner
+# swings the carrier past `deviation`. Broadcast audio is processed to hold the deviation after pre-emphasis.
+definition_metadata:
+  block_type: gr::recipes::WbfmTransmit
+  plugin_name: GrRecipes
+  plugin_author: gnuradio4 recipes
+  plugin_license: MIT
+  plugin_version: "2026-10-20"
+blocks:
+  - id: SUBGRAPH
+    parameters:
+      name: wbfm_transmit
+    exported_parameters:
+      - name: sample_rate
+        type: float32
+        doc: "output sample rate in hertz (required)"
+      - name: deviation
+        type: float32
+        default: !!float32 75000.0
+        doc: "peak FM deviation in hertz at an input of 1.0"
+      - name: tau
+        type: float64
+        default: !!float64 7.5e-05
+        doc: "pre-emphasis time constant in seconds, 0 to bypass"
+      - name: audio_rate
+        type: float32
+        default: !!float32 48000.0
+        doc: "input audio sample rate in hertz"
+    graph:
+      blocks:
+        - id: "gr::blocks::filter::RationalResampler<float32>"
+          parameters:
+            name: resampler
+            interpolation: "=sample_rate"
+            decimation: "=audio_rate"
+        - id: "gr::blocks::analog::FmPreemphasis<float32>"
+          parameters:
+            name: preemphasis
+            sample_rate: "=sample_rate"
+            tau: "=tau"
+        - id: "gr::blocks::analog::FrequencyModulator<float32>"
+          parameters:
+            name: modulator
+            sensitivity: "=2 * pi * deviation / sample_rate"
+      connections:
+        - [resampler, 0, preemphasis, 0]
+        - [preemphasis, 0, modulator, 0]
+      exported_ports:
+        - [resampler, INPUT, in, in]
+        - [modulator, OUTPUT, out, out]

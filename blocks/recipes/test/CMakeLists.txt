@@ -49,3 +49,15 @@ if(EMSCRIPTEN)
   target_link_options(qa_Recipes PRIVATE "SHELL:-s NODERAWFS=1")
   target_link_options(qa_HdlcBursts PRIVATE "SHELL:-s NODERAWFS=1")
 endif()
+
+# QamModulate into a matched filter at ideal timing and ConstellationDecoder returns the source bytes. The recipe
+# directory is a plugin directory, where the loader reads index.yaml.
+gr_add_graph_test(
+  graph_recipes_qam_modulate_loopback
+  graphs/qam-modulate-loopback.yaml
+  PLUGIN_DIRS
+  "${CMAKE_CURRENT_SOURCE_DIR}/.."
+  $<TARGET_FILE_DIR:GrBasicBlocksShared>
+  $<TARGET_FILE_DIR:GrDigitalBlocksShared>
+  $<TARGET_FILE_DIR:GrFilterBlocksShared>
+  $<TARGET_FILE_DIR:GrMathBlocksShared>)

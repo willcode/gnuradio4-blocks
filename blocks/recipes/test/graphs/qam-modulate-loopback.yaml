@@ -1,0 +1,183 @@
+# QamModulate at its defaults, 16-QAM at 4 samples per symbol through a pulse of 11 symbols, into an ideal receiver.
+# The source is 64 bytes, byte i = (37*i + 11) mod 256, which is 128 symbols of 4 bits and 512 samples.
+#
+# The matched filter is the same root-raised-cosine pulse, 11*4 + 1 = 45 taps, decimating by 4. Its taps sum to
+# `gain`. A pulse of unit energy sums to about the square root of the samples per symbol. A gain of 2 therefore returns
+# each point at the scale the encoder gave it, to within the pulse's truncation. The two pulses delay by 22 samples
+# each. Symbol k peaks at sample 4*k + 44 and leaves the decimating filter as output k + 11. The first 11 outputs hold
+# the filter's rise from silence. The shaper makes no output past its last input. The last 11 symbols never reach
+# their peak.
+#   matched filter, 128 outputs     output k + 11 is symbol k
+#   keep 116 of 128 from offset 11  symbols 0 to 115, an even count
+#   decoder and regrouping          58 bytes, the first 58 of the source
+blocks:
+  - id: gr::blocks::basic::VectorSource<uint8>
+    parameters:
+      name: source
+      values:
+        [
+          11,
+          48,
+          85,
+          122,
+          159,
+          196,
+          233,
+          14,
+          51,
+          88,
+          125,
+          162,
+          199,
+          236,
+          17,
+          54,
+          91,
+          128,
+          165,
+          202,
+          239,
+          20,
+          57,
+          94,
+          131,
+          168,
+          205,
+          242,
+          23,
+          60,
+          97,
+          134,
+          171,
+          208,
+          245,
+          26,
+          63,
+          100,
+          137,
+          174,
+          211,
+          248,
+          29,
+          66,
+          103,
+          140,
+          177,
+          214,
+          251,
+          32,
+          69,
+          106,
+          143,
+          180,
+          217,
+          254,
+          35,
+          72,
+          109,
+          146,
+          183,
+          220,
+          1,
+          38,
+        ]
+  - id: gr::recipes::QamModulate
+    parameters:
+      name: modulate
+  - id: gr::blocks::filter::DesignedFilter<complex<float32>, float32>
+    parameters:
+      name: matched
+      profile: "root_raised_cosine"
+      sample_rate: !!float32 4.0
+      symbol_rate: 1.0
+      alpha: 0.35
+      taps: !!uint32 45
+      gain: 2.0
+      decimation: !!uint32 4
+  - id: gr::blocks::basic::KeepMInN<complex<float32>>
+    parameters:
+      name: settled
+      m: !!uint32 116
+      n: !!uint32 128
+      offset: !!uint32 11
+  - id: gr::blocks::digital::ConstellationDecoder<float32>
+    parameters:
+      name: decide
+      constellation: "qam"
+      arity: !!uint32 16
+  - id: gr::blocks::math::RepackBits
+    parameters:
+      name: bytes
+      bits_in: !!uint32 4
+      bits_out: !!uint32 8
+  - id: gr::blocks::testing::ExpectSink<uint8>
+    parameters:
+      name: sink
+      expected:
+        [
+          11,
+          48,
+          85,
+          122,
+          159,
+          196,
+          233,
+          14,
+          51,
+          88,
+          125,
+          162,
+          199,
+          236,
+          17,
+          54,
+          91,
+          128,
+          165,
+          202,
+          239,
+          20,
+          57,
+          94,
+          131,
+          168,
+          205,
+          242,
+          23,
+          60,
+          97,
+          134,
+          171,
+          208,
+          245,
+          26,
+          63,
+          100,
+          137,
+          174,
+          211,
+          248,
+          29,
+          66,
+          103,
+          140,
+          177,
+          214,
+          251,
+          32,
+          69,
+          106,
+          143,
+          180,
+          217,
+          254,
+          35,
+          72,
+        ]
+connections:
+  - [source, out, modulate, in]
+  - [modulate, out, matched, in]
+  - [matched, out, settled, in]
+  - [settled, out, decide, in]
+  - [decide, out, bytes, in]
+  - [bytes, out, sink, in]

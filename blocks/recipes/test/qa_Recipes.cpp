@@ -12,6 +12,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <mutex>
 #include <numbers>
 #include <optional>
@@ -54,6 +55,7 @@
 #include <gnuradio-4.0/algorithm/fec/Convolutional.hpp>
 #include <gnuradio-4.0/algorithm/fec/ReedSolomon.hpp>
 #include <gnuradio-4.0/algorithm/filter/FilterDesign.hpp>
+#include <gnuradio-4.0/analog/FmEmphasis.hpp>
 #include <gnuradio-4.0/ax25/Kiss.hpp>
 #include <gnuradio-4.0/digital/AccessCodeCorrelator.hpp>
 #include <gnuradio-4.0/digital/DelimiterExtractor.hpp>
@@ -69,7 +71,9 @@
 #endif // GNURADIO4_HAVE_NETWORK_BLOCKS
 #include <gnuradio-4.0/recipes/KissStreamDecode.hpp>
 #include <gnuradio-4.0/recipes/NbfmDemod.hpp>
+#include <gnuradio-4.0/recipes/NbfmTransmit.hpp>
 #include <gnuradio-4.0/recipes/WbfmMonoDemod.hpp>
+#include <gnuradio-4.0/recipes/WbfmTransmit.hpp>
 #include <gnuradio-4.0/testing/TagMonitors.hpp>
 
 #include "RecipeHeaderEmitter.hpp"
@@ -208,6 +212,48 @@ struct ToneReading {
     const double meanSquare = power / count;
     const double amplitude  = 2.0 * std::hypot(real, imag) / count;
     return {amplitude, meanSquare > 0.0 ? 0.5 * amplitude * amplitude / meanSquare : 0.0};
+}
+
+/// @brief The gain at @p frequency of the first-order section `y[n] = b0*x[n] + b1*x[n-1] + p*y[n-1]` at @p sampleRate.
+[[nodiscard]] double sectionGain(const gr::blocks::analog::detail::EmphasisSection& section, double frequency, double sampleRate) {
+    const std::complex<double> delay = std::polar(1.0, -2.0 * std::numbers::pi * frequency / sampleRate);
+    return std::abs((section.b0 + section.b1 * delay) / (1.0 - section.p * delay));
+}
+
+/// @brief Runs @p audio through a transmit composite into a receive composite and returns the received audio.
+template<typename TTransmit, typename TReceive>
+[[nodiscard]] std::vector<float> runLoopback(const typename TTransmit::Parameters& transmitParameters, const typename TReceive::Parameters& receiveParameters, const std::vector<float>& audio) {
+    using gr::blocks::testing::ProcessFunction;
+
+    gr::Graph         graph;
+    gr::Tensor<float> values(audio.begin(), audio.end());
+    auto&             source   = graph.emplaceBlock<gr::blocks::testing::TagSource<float, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", static_cast<gr::Size_t>(audio.size())}, {"values", values}, {"mark_tag", false}});
+    const auto        transmit = TTransmit::emplace(graph, transmitParameters);
+    const auto        receive  = TReceive::emplace(graph, receiveParameters);
+    auto&             sink     = graph.emplaceBlock<gr::blocks::testing::TagSink<float, ProcessFunction::USE_PROCESS_BULK>>({{"name", "audio"}});
+    boost::ut::expect(transmit != nullptr && receive != nullptr) << boost::ut::fatal;
+
+    const auto sourceModel = gr::graph::findBlock(graph, source);
+    const auto sinkModel   = gr::graph::findBlock(graph, sink);
+    boost::ut::expect(sourceModel.has_value() && sinkModel.has_value()) << boost::ut::fatal;
+    boost::ut::expect(graph.connect(*sourceModel, gr::PortDefinition{"out"}, transmit, gr::PortDefinition{"in"}).has_value());
+    boost::ut::expect(graph.connect(transmit, gr::PortDefinition{"out"}, receive, gr::PortDefinition{"in"}).has_value());
+    boost::ut::expect(graph.connect(receive, gr::PortDefinition{"out"}, *sinkModel, gr::PortDefinition{"in"}).has_value());
+
+    gr::scheduler::Simple scheduler;
+    boost::ut::expect(scheduler.exchange(std::move(graph)).has_value()) << boost::ut::fatal;
+    const auto finished = runToEnd(scheduler);
+    boost::ut::expect(finished.has_value()) << (finished.has_value() ? std::string{} : finished.error().message);
+    return std::vector<float>(sink._samples.begin(), sink._samples.end());
+}
+
+/// @brief A sine of @p amplitude at @p frequency, @p n samples at @p sampleRate.
+[[nodiscard]] std::vector<float> sineTone(std::size_t n, double amplitude, double frequency, double sampleRate) {
+    std::vector<float> tone(n);
+    for (std::size_t i = 0UZ; i < n; ++i) {
+        tone[i] = static_cast<float>(amplitude * std::sin(2.0 * std::numbers::pi * frequency * static_cast<double>(i) / sampleRate));
+    }
+    return tone;
 }
 
 /// @brief Runs @p name over @p input under the scheduler and returns what the sink received.
@@ -529,6 +575,89 @@ struct Agreement {
         out[n]             = std::complex<float>(static_cast<float>(sum * std::cos(angle)), static_cast<float>(sum * std::sin(angle)));
     }
     return out;
+}
+
+/// @brief Runs @p input through the registry blocks and recipes of @p stages in order and returns what the sink
+/// received. A stage is a registry name and its parameters.
+template<typename TIn, typename TOut>
+[[nodiscard]] std::vector<TOut> runChain(const std::vector<std::pair<std::string, gr::property_map>>& stages, const std::vector<TIn>& input) {
+    using gr::blocks::testing::ProcessFunction;
+
+    auto            loader = makeRecipeLoader();
+    gr::Graph       graph;
+    gr::Tensor<TIn> values(input.begin(), input.end());
+    auto&           source = graph.emplaceBlock<gr::blocks::testing::TagSource<TIn, ProcessFunction::USE_PROCESS_BULK>>({{"n_samples_max", static_cast<gr::Size_t>(input.size())}, {"values", values}, {"mark_tag", false}});
+    auto&           sink   = graph.emplaceBlock<gr::blocks::testing::TagSink<TOut, ProcessFunction::USE_PROCESS_BULK>>({{"name", "chain_out"}});
+
+    const auto sourceModel = gr::graph::findBlock(graph, source);
+    const auto sinkModel   = gr::graph::findBlock(graph, sink);
+    boost::ut::expect(sourceModel.has_value() && sinkModel.has_value()) << boost::ut::fatal;
+    std::shared_ptr<gr::BlockModel> previous = *sourceModel;
+    for (const auto& [name, parameters] : stages) {
+        auto stage = loader.instantiate(name, parameters);
+        boost::ut::expect(stage != nullptr) << name << boost::ut::fatal;
+        const auto added = graph.addBlock(std::move(stage));
+        boost::ut::expect(graph.connect(previous, gr::PortDefinition{"out"}, added, gr::PortDefinition{"in"}).has_value()) << name;
+        previous = added;
+    }
+    boost::ut::expect(graph.connect(previous, gr::PortDefinition{"out"}, *sinkModel, gr::PortDefinition{"in"}).has_value());
+
+    gr::scheduler::Simple scheduler;
+    boost::ut::expect(scheduler.exchange(std::move(graph)).has_value()) << boost::ut::fatal;
+    const auto finished = runToEnd(scheduler);
+    boost::ut::expect(finished.has_value()) << (finished.has_value() ? std::string{} : finished.error().message);
+    return std::vector<TOut>(sink._samples.begin(), sink._samples.end());
+}
+
+/// @brief Deterministic bytes, each from the same generator as sourceBits().
+[[nodiscard]] std::vector<std::uint8_t> sourceBytes(std::size_t count, std::uint64_t seed) {
+    const std::vector<int>    bits = sourceBits(8UZ * count, seed);
+    std::vector<std::uint8_t> bytes(count, 0U);
+    for (std::size_t i = 0UZ; i < bits.size(); ++i) {
+        bytes[i / 8UZ] = static_cast<std::uint8_t>((static_cast<unsigned>(bytes[i / 8UZ]) << 1U) | static_cast<unsigned>(bits[i]));
+    }
+    return bytes;
+}
+
+/// @brief The bytes a receiver's symbol decisions carry, aligned to the source and compared with it.
+///
+/// The receive chains delay the symbols by their filters and loops, and the alignment is searched over @p maxLag
+/// symbols on a window after @p skip. The bytes then rebuilt from the decisions, most significant bit first, must
+/// equal the source bytes from the first whole byte after @p skip to the last byte the decisions cover.
+struct ByteRecovery {
+    std::size_t lag      = 0UZ;
+    std::size_t compared = 0UZ;
+    std::size_t wrong    = 0UZ;
+};
+
+[[nodiscard]] ByteRecovery recoverBytes(std::span<const std::uint8_t> decisions, std::span<const std::uint8_t> source, std::size_t bitsPerSymbol, std::size_t skip, std::size_t maxLag) {
+    const std::size_t         perByte = 8UZ / bitsPerSymbol;
+    std::vector<std::uint8_t> symbols;
+    for (const std::uint8_t byte : source) {
+        for (std::size_t j = perByte; j-- > 0UZ;) {
+            symbols.push_back(static_cast<std::uint8_t>((byte >> (j * bitsPerSymbol)) & ((1U << bitsPerSymbol) - 1U)));
+        }
+    }
+    ByteRecovery best{0UZ, 0UZ, std::numeric_limits<std::size_t>::max()};
+    for (std::size_t lag = 0UZ; lag <= maxLag; ++lag) {
+        std::size_t misses = 0UZ;
+        for (std::size_t k = skip; k < skip + 200UZ && k + lag < decisions.size() && k < symbols.size(); ++k) {
+            misses += decisions[k + lag] != symbols[k] ? 1UZ : 0UZ;
+        }
+        if (misses < best.wrong) {
+            best = {lag, 0UZ, misses};
+        }
+    }
+    ByteRecovery result{best.lag, 0UZ, 0UZ};
+    for (std::size_t b = (skip + perByte - 1UZ) / perByte; b < source.size() && (b + 1UZ) * perByte + best.lag <= decisions.size(); ++b) {
+        std::uint8_t rebuilt = 0U;
+        for (std::size_t j = 0UZ; j < perByte; ++j) {
+            rebuilt = static_cast<std::uint8_t>((rebuilt << bitsPerSymbol) | decisions[b * perByte + j + best.lag]);
+        }
+        ++result.compared;
+        result.wrong += rebuilt != source[b] ? 1UZ : 0UZ;
+    }
+    return result;
 }
 
 } // namespace qa_recipes
@@ -872,6 +1001,67 @@ const boost::ut::suite<"recipes"> RecipeTests = [] {
         expect(gt(reading.powerShare, 0.999)) << std::format("the tone accounts for {:.4f} of the audio's power", reading.powerShare);
     };
 
+    "NbfmTransmit into NbfmDemod returns a 3 kHz tone at its own level"_test = [] {
+        // NbfmTransmit pre-emphasizes at the channel rate, and NbfmDemod de-emphasizes there. At one rate and one tau
+        // the pair cancels to a lowpass at the pre-emphasis high corner. The recipe states it flat within 0.01 dB to
+        // 3.4 kHz at 48 kHz. RationalResampler adds its 0.1 dB ripple target.
+        constexpr double kAudioRate   = 8000.0;
+        constexpr double kChannelRate = 48000.0;
+        constexpr double kDeviation   = 2500.0;
+        constexpr double kTone        = 3000.0; // inside the resampler's passband, 0.8 of the audio rate's Nyquist frequency
+        constexpr double kAmplitude   = 0.5;
+        constexpr double kRippleDb    = 0.1;  // RationalResampler's default max_ripple_db
+        constexpr double kPairDb      = 0.01; // the pair's flatness the recipe states
+
+        const std::vector<float> audio    = sineTone(4000UZ, kAmplitude, kTone, kAudioRate); // half a second
+        const std::vector<float> received = runLoopback<gr::recipes::NbfmTransmit, gr::recipes::NbfmDemod>(gr::recipes::NbfmTransmit::Parameters(static_cast<float>(kChannelRate), static_cast<float>(kAudioRate), static_cast<float>(kDeviation)), gr::recipes::NbfmDemod::Parameters(static_cast<float>(kChannelRate), static_cast<float>(kDeviation)), audio);
+
+        constexpr std::size_t kSkip   = 2000UZ; // the resampler's and the emphasis pair's ramp-up
+        constexpr std::size_t kWindow = 9600UZ; // 600 cycles of the tone at the channel rate
+        expect(ge(received.size(), kSkip + kWindow)) << std::format("audio samples produced: {}", received.size()) << boost::ut::fatal;
+
+        const double margin  = kAmplitude * (1.0 - std::pow(10.0, -(kRippleDb + kPairDb) / 20.0));
+        const auto   reading = readTone(std::span<const float>(received).subspan(kSkip, kWindow), kTone, kChannelRate);
+        expect(le(std::abs(reading.amplitude - kAmplitude), margin)) << std::format("tone amplitude {:.5f}, sent {:.5f}", reading.amplitude, kAmplitude);
+        expect(gt(reading.powerShare, 0.999)) << std::format("the tone accounts for {:.4f} of the audio's power", reading.powerShare);
+    };
+
+    "WbfmTransmit into WbfmMonoDemod returns a 10 kHz tone on the 75 us curve times the receiver's de-emphasis"_test = [] {
+        // Both recipes run at their defaults: 75 kHz deviation, 75 us emphasis and 48 kHz audio, with a 240 kHz
+        // channel. WbfmTransmit pre-emphasizes at the channel rate. The recipe states its section within 0.05 dB of
+        // the analog curve |1 + j*f/f_c| to 10 kHz. WbfmMonoDemod de-emphasizes at the audio rate with its own section.
+        // The tone returns at the analog curve's gain times that section's gain. Each resampler adds its 0.1 dB
+        // ripple target.
+        constexpr double kAudioRate   = 48000.0;
+        constexpr double kChannelRate = 240000.0;
+        constexpr double kTone        = 10000.0;
+        constexpr double kAmplitude   = 0.1; // the pre-emphasized peak swings the carrier by about 36 kHz
+        constexpr double kTau         = 75e-6;
+        constexpr double kCurveDb     = 0.05; // the pre-emphasis section's distance from the analog curve the recipe states
+        constexpr double kRippleDb    = 0.1;  // RationalResampler's and ArbitraryRateResampler's default max_ripple_db
+
+        const gr::recipes::WbfmTransmit::Parameters  transmit(static_cast<float>(kChannelRate));
+        const gr::recipes::WbfmMonoDemod::Parameters receive(static_cast<float>(kChannelRate));
+        expect(eq(static_cast<double>(transmit.audio_rate), kAudioRate) && eq(static_cast<double>(receive.audio_rate), kAudioRate));
+        expect(eq(transmit.tau, kTau) && eq(receive.tau, kTau));
+        expect(eq(transmit.deviation, receive.deviation)) << "both sides default to the same deviation";
+
+        const std::vector<float> audio    = sineTone(16000UZ, kAmplitude, kTone, kAudioRate); // a third of a second
+        const std::vector<float> received = runLoopback<gr::recipes::WbfmTransmit, gr::recipes::WbfmMonoDemod>(transmit, receive, audio);
+
+        constexpr std::size_t kSkip   = 2000UZ; // the two resamplers' and the emphasis pair's ramp-up
+        constexpr std::size_t kWindow = 9600UZ; // 2000 cycles of the tone at the audio rate
+        expect(ge(received.size(), kSkip + kWindow)) << std::format("audio samples produced: {}", received.size()) << boost::ut::fatal;
+
+        const double corner   = 1.0 / (2.0 * std::numbers::pi * kTau);
+        const double analog   = std::hypot(1.0, kTone / corner);
+        const double expected = kAmplitude * analog * sectionGain(gr::blocks::analog::detail::designDeemphasis(kAudioRate, kTau), kTone, kAudioRate);
+        const double margin   = expected * (1.0 - std::pow(10.0, -(kCurveDb + 2.0 * kRippleDb) / 20.0));
+        const auto   reading  = readTone(std::span<const float>(received).subspan(kSkip, kWindow), kTone, kAudioRate);
+        expect(le(std::abs(reading.amplitude - expected), margin)) << std::format("tone amplitude {:.5f}, expected {:.5f}", reading.amplitude, expected);
+        expect(gt(reading.powerShare, 0.999)) << std::format("the tone accounts for {:.4f} of the audio's power", reading.powerShare);
+    };
+
     "AfskDemod recovers Bell 202 from real audio, the mark positive"_test = [] {
         constexpr double      kSampleRate = 48000.0;
         constexpr double      kSymbolRate = 1200.0;
@@ -1002,6 +1192,76 @@ const boost::ut::suite<"recipes"> RecipeTests = [] {
         }
         const auto [worst, best] = std::ranges::minmax(fractions);
         expect(that % (best - worst < 0.01)) << std::format("a carrier phase rotation costs the differential arm nothing: {:.4f} to {:.4f} across four rotations", worst, best);
+    };
+
+    "PskModulate's differential BPSK through DbpskDemod returns the bytes exactly"_test = [] {
+        constexpr double      kSampleRate = 200000.0;
+        constexpr double      kSymbolRate = 12500.0;
+        constexpr std::size_t kSps        = 16UZ;
+        const auto            bytes       = sourceBytes(300UZ, 0x2545f4914f6cdd1dULL);
+
+        gr::property_map transmit;
+        transmit["samples_per_symbol"] = static_cast<gr::Size_t>(kSps);
+        transmit["arity"]              = gr::Size_t{2U};
+        transmit["phase_offset"]       = 0.0f;
+        transmit["label_xor"]          = gr::Size_t{1U};
+        transmit["differential"]       = true;
+        gr::property_map receive;
+        receive["sample_rate"] = static_cast<float>(kSampleRate);
+        receive["symbol_rate"] = static_cast<float>(kSymbolRate);
+        receive["decimation"]  = gr::Size_t{4U};
+
+        const std::vector<float> soft = runChain<std::uint8_t, float>({{"gr::recipes::PskModulate", transmit}, {"gr::recipes::DbpskDemod", receive}}, bytes);
+        // the product of adjacent points is positive where the symbol's label is 1, which is the data bit
+        std::vector<std::uint8_t> decided(soft.size());
+        std::ranges::transform(soft, decided.begin(), [](float value) { return static_cast<std::uint8_t>(value > 0.f ? 1U : 0U); });
+        const ByteRecovery found = recoverBytes(decided, bytes, 1UZ, 800UZ, 40UZ);
+        expect(ge(found.compared, 150UZ) && eq(found.wrong, 0UZ)) << std::format("{} of {} bytes wrong at lag {}", found.wrong, found.compared, found.lag);
+    };
+
+    "PskModulate's differential QPSK through BpskFrontEnd, a Costas loop and the decoder returns the bytes exactly"_test = [] {
+        constexpr double      kSampleRate = 200000.0;
+        constexpr double      kSymbolRate = 12500.0;
+        constexpr std::size_t kSps        = 16UZ;
+        const auto            bytes       = sourceBytes(400UZ, 0x6a09e667f3bcc909ULL);
+
+        gr::property_map transmit;
+        transmit["samples_per_symbol"] = static_cast<gr::Size_t>(kSps);
+        transmit["differential"]       = true;
+        gr::property_map frontEnd;
+        frontEnd["sample_rate"] = static_cast<float>(kSampleRate);
+        frontEnd["symbol_rate"] = static_cast<float>(kSymbolRate);
+        frontEnd["decimation"]  = gr::Size_t{4U};
+        // the order-4 detector's slope at the unit amplitude the front end delivers
+        const gr::property_map costas{{"order", gr::Size_t{4U}}, {"detector_gain", 1.41421356}, {"noise_bandwidth", 0.01}};
+        const gr::property_map decoder{{"constellation", std::string("qpsk")}, {"differential", true}};
+
+        const std::vector<std::uint8_t> decided = runChain<std::uint8_t, std::uint8_t>({{"gr::recipes::PskModulate", transmit}, {"gr::recipes::BpskFrontEnd", frontEnd}, {"gr::blocks::sync::CostasLoop", costas}, {"gr::blocks::digital::ConstellationDecoder<float32>", decoder}}, bytes);
+        const ByteRecovery              found   = recoverBytes(decided, bytes, 2UZ, 800UZ, 40UZ);
+        expect(ge(found.compared, 150UZ) && eq(found.wrong, 0UZ)) << std::format("{} of {} bytes wrong at lag {}", found.wrong, found.compared, found.lag);
+    };
+
+    "QamModulate's arity sets the bits per symbol, and the shaper's samples per symbol"_test = [] {
+        auto        loader = makeRecipeLoader();
+        std::string failures;
+        for (const gr::Size_t arity : {4U, 16U, 64U, 256U}) {
+            gr::property_map parameters;
+            parameters["arity"]              = arity;
+            parameters["samples_per_symbol"] = gr::Size_t{8U};
+            const auto composite             = loader.instantiate("gr::recipes::QamModulate", parameters);
+            const auto symbols               = interiorByName(composite, "symbols");
+            const auto shaper                = interiorByName(composite, "shaper");
+            if (symbols == nullptr || shaper == nullptr) {
+                failures += std::format("arity {}: interior missing; ", arity);
+                continue;
+            }
+            const double bits = numericOf(settingOf(symbols, "bits_out").value_or(gr::pmt::Value{}));
+            const double sps  = numericOf(settingOf(shaper, "samples_per_symbol").value_or(gr::pmt::Value{}));
+            if (bits != std::log2(static_cast<double>(arity)) || sps != 8.0) {
+                failures += std::format("arity {}: bits_out {}, samples_per_symbol {}; ", arity, bits, sps);
+            }
+        }
+        expect(failures.empty()) << failures;
     };
 
     "FskDemodDcBlock removes the offset FskDemod has no answer to"_test = [] {
