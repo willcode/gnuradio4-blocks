@@ -5,29 +5,28 @@
 # recipe requires them, as NbfmDemod does. `tau` defaults to the 75 us NbfmDemod uses. `tau` = 0 bypasses
 # pre-emphasis.
 #
-# The chain is the resampler, pre-emphasis and the modulator, as GNU Radio 3's nbfm_tx runs it. The resampler takes
-# the audio to sample_rate. Pre-emphasis and the modulator run at sample_rate. NbfmDemod de-emphasizes at its own
-# sample_rate. At one rate and one tau the pair cancels to a lowpass at the pre-emphasis high corner,
-# 0.925*sample_rate/2. At 48 kHz a tone up to 3.4 kHz comes back through NbfmDemod within 0.01 dB of its own level,
-# before the resampler's ripple. The modulator's phase step at full deviation stays below pi as long as `deviation`
-# stays below sample_rate/2.
+# The chain is the resampler, pre-emphasis and the modulator. The resampler takes the audio to sample_rate.
+# Pre-emphasis and the modulator run at sample_rate. NbfmDemod de-emphasizes at its own sample_rate. At one rate and
+# one tau the pair cancels to a lowpass at the pre-emphasis high corner, 0.925*sample_rate/2. At 48 kHz a tone up to
+# 3.4 kHz comes back through NbfmDemod within 0.01 dB of its own level, before the resampler's ripple. The modulator's
+# phase step at full deviation stays below pi as long as `deviation` stays below sample_rate/2.
 #
 # The recipe derives these values.
 #
 #   resampler interpolation = sample_rate, decimation = audio_rate
 #   modulator sensitivity   = 2*pi*deviation / sample_rate, in radians per sample at an input of 1.0
 #
-# The resampler takes whole numbers, and a fractional rate loses its fraction. It reduces sample_rate/audio_rate by
-# their greatest common divisor and passes the audio up to 0.8 of audio_rate/2 within 0.1 dB. The filter grows with
-# the larger reduced term at about 36 taps per unit, and the resampler refuses a ratio whose filter needs more than
-# 65536 taps. The recipe therefore reaches the rates whose reduced ratio has a larger term of 1812 or less.
-# 8 kHz to 48 kHz reduces to 6/1 and costs 219 taps. 44.1 kHz to 240 kHz reduces to 800/147 and costs 28921 taps.
-# 44.1 kHz to 2.4 MHz reduces to 8000/147 and is refused, with the ratio in the error. Resample such audio to 48 kHz
-# first, which makes 2.4 MHz a 50/1 ratio, or pick a sample_rate that is a small multiple of audio_rate, such as
-# 2.205 MHz for 44.1 kHz.
+# The resampler takes whole numbers. The recipe refuses a sample_rate or an audio_rate with a fraction. The resampler
+# reduces sample_rate/audio_rate by their greatest common divisor and passes the audio up to 0.8 of audio_rate/2
+# within 0.1 dB. The filter grows with the larger reduced term at about 36 taps per unit, and the resampler refuses a
+# ratio whose filter needs more than 65536 taps. The recipe therefore reaches the rates whose reduced ratio has a
+# larger term of 1812 or less. 8 kHz to 48 kHz reduces to 6/1 and costs 219 taps. 44.1 kHz to 240 kHz reduces to
+# 800/147 and costs 28921 taps. 44.1 kHz to 2.4 MHz reduces to 8000/147 and is refused, with the ratio in the error.
+# Resample such audio to 48 kHz first, which makes 2.4 MHz a 50/1 ratio, or pick a sample_rate that is a small
+# multiple of audio_rate, such as 2.205 MHz for 44.1 kHz.
 #
-# A change of sample_rate or audio_rate redesigns the resampler before the next sample. A design of a ratio not yet
-# built takes up to seconds, 5.6 s at 800/147, and the stream waits for it.
+# A change of sample_rate or audio_rate redesigns the resampler before the next sample. The stream waits for the
+# design.
 #
 # Pre-emphasis raises the audio above its corner 1/(2*pi*tau), 2122 Hz at 75 us. A full-scale tone above the corner
 # swings the carrier past `deviation`. Hold such audio below full scale where the deviation is a limit.
